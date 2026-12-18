@@ -1,0 +1,36 @@
+model:
+  name: "astronet_1d"
+  global_bins: 2001
+  local_bins: 201
+  global_num_blocks: 5
+  global_block_size: 2
+  global_initial_filters: 16
+  global_kernel_size: 5
+  global_pool_size: 5
+  global_pool_stride: 2
+  local_num_blocks: 2
+  local_block_size: 2
+  local_initial_filters: 16
+  local_kernel_size: 5
+  local_pool_size: 7
+  local_pool_stride: 2
+  dense_layers: 4
+  dense_units: 512
+  dropout: 0.0
+
+augmentation:
+  reverse_prob: 0.5
+  phase_jitter_bins: 0
+  gaussian_noise_std: 0.0
+
+training:
+  seed: 42
+  batch_size: 64
+  epochs: 50
+  learning_rate: 2.0e-4
+  weight_decay: 0.0
+  loss: "bce"
+  use_pos_weight: false
+  early_stopping_patience: 8
+  ensemble_size: 5
+  checkpoint_dir: "artifacts/checkpoints/astronet"
