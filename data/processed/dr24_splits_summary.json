@@ -1,0 +1,44 @@
+{
+  "train": {
+    "tce_count": 12585,
+    "unique_kepids": 7891,
+    "class_counts": {
+      "AFP": 7678,
+      "PC": 2874,
+      "NTP": 2033
+    },
+    "positive_rate": 0.22836710369487484
+  },
+  "val": {
+    "tce_count": 1572,
+    "unique_kepids": 988,
+    "class_counts": {
+      "AFP": 959,
+      "PC": 359,
+      "NTP": 254
+    },
+    "positive_rate": 0.22837150127226463
+  },
+  "test": {
+    "tce_count": 1572,
+    "unique_kepids": 983,
+    "class_counts": {
+      "AFP": 959,
+      "PC": 359,
+      "NTP": 254
+    },
+    "positive_rate": 0.22837150127226463
+  },
+  "showcase_holdout": {
+    "tce_count": 8,
+    "unique_kepids": 3,
+    "class_counts": {
+      "PC": 8
+    },
+    "positive_rate": 1.0
+  },
+  "naive_random_split_leaked_stars": {
+    "train_test_overlap_kepids": 827,
+    "train_val_overlap_kepids": 819
+  }
+}
