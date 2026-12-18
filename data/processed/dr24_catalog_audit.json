@@ -1,0 +1,33 @@
+{
+  "raw_row_count": 20367,
+  "missing_counts": {
+    "kepid": 0,
+    "tce_plnt_num": 0,
+    "tce_period": 0,
+    "tce_time0bk": 0,
+    "tce_duration": 0,
+    "tce_depth": 0,
+    "tce_model_snr": 0,
+    "tce_impact": 0,
+    "tce_prad": 0,
+    "tce_steff": 0,
+    "tce_slogg": 0,
+    "tce_sradius": 0,
+    "av_training_set": 0
+  },
+  "raw_label_counts": {
+    "AFP": 9596,
+    "UNK": 4630,
+    "PC": 3600,
+    "NTP": 2541
+  },
+  "invalid_ephemeris_rows_dropped": 0,
+  "duplicate_tce_ids_dropped": 0,
+  "labeled_row_count": 15737,
+  "unk_row_count": 4630,
+  "unique_labeled_kepids": 9865,
+  "multi_tce_stars": 4360,
+  "positive_count": 3600,
+  "negative_count": 12137,
+  "positive_rate": 0.22876024655271018
+}
