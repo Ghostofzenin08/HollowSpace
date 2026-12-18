@@ -1,0 +1,23 @@
+{
+  "secondary_view_snr": 87,
+  "global_oot_min": 45,
+  "local_kurtosis": 37,
+  "local_symmetry_l1": 24,
+  "odd_even_depth_diff": 23,
+  "global_sec_snr": 21,
+  "local_skew": 20,
+  "global_oot_std": 20,
+  "global_kurtosis": 17,
+  "global_skew": 16,
+  "global_sec_depth": 15,
+  "secondary_view_depth": 14,
+  "local_in_transit_mean": 11,
+  "global_oot_max": 9,
+  "local_fwhm_bins": 8,
+  "local_oot_std": 6,
+  "odd_even_depth_ratio": 6,
+  "local_u_shape_ratio": 4,
+  "odd_even_l1_diff": 2,
+  "local_snr": 1,
+  "local_primary_depth": 0
+}
