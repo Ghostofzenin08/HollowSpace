@@ -1,0 +1,87 @@
+seed: 42
+
+nasa_tap:
+  endpoint: "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
+  table: "q1_q17_dr24_tce"
+  # Strictly excludes NASA Autovetter/KOI disposition probability leakage columns
+  # (e.g., av_pred_class, av_vf_pc, av_vf_afp, av_vf_ntp, koi_score).
+  columns:
+    - kepid
+    - tce_plnt_num
+    - tce_period
+    - tce_time0bk
+    - tce_duration
+    - tce_depth
+    - tce_model_snr
+    - tce_impact
+    - tce_prad
+    - tce_steff
+    - tce_slogg
+    - tce_sradius
+    - av_training_set
+
+labels:
+  allowed_training: ["PC", "AFP", "NTP"]
+  positive_classes: ["PC"]
+  negative_classes: ["AFP", "NTP"]
+  unlabeled_class: "UNK"
+
+splits:
+  n_folds: 10
+  train_folds: 8
+  val_folds: 1
+  test_folds: 1
+  # Strictly excluded from Train and Val so live rediscovery is 100% out-of-sample
+  mandatory_holdout_kepids:
+    - 11442793  # Kepler-90 (hosts Kepler-90i)
+    - 4852528   # Kepler-80 (hosts Kepler-80g)
+    - 11904151  # Kepler-10 (hosts Kepler-10b)
+
+preprocessing:
+  flux_column: "pdcsap_flux"
+  quality_bitmask: "default"
+  gap_width_days: 0.75
+  outlier_sigma_upper: 4.0
+  outlier_sigma_lower: null
+  detrend_method: "biweight"
+  min_window_days: 0.5
+  window_duration_factor: 3.0
+  transit_mask_half_factor: 0.75
+  global_num_bins: 2001
+  local_num_bins: 201
+  local_half_width_durations: 4.0
+  local_bin_width_durations: 0.16
+  secondary_phase_center: 0.5
+  norm_eps: 1.0e-8
+
+paths:
+  catalog_raw: "data/processed/dr24_tce_raw.parquet"
+  catalog_splits: "data/processed/dr24_catalog_splits.parquet"
+  unk_candidates: "data/processed/dr24_unk_candidates.parquet"
+  astronet_h5: "data/processed/astronet_dr24_views.h5"
+  multiview_h5: "data/processed/multiview_dr24.h5"
+  fits_cache: "data/cache/lightkurve"
+
+showcase_targets:
+  kepler_90i:
+    name: "Kepler-90i"
+    kepid: 11442793
+    period: 14.44912
+    t0: 2.2
+    duration_hours: 2.70408
+    expected_label: 1
+    reference_paper_score: 0.942
+  kepler_80g:
+    name: "Kepler-80g"
+    kepid: 4852528
+    period: 14.64558
+    t0: 135.9301
+    duration_hours: 3.55
+    expected_label: 1
+  kepler_10b:
+    name: "Kepler-10b"
+    kepid: 11904151
+    period: 0.837495
+    t0: 131.574858
+    duration_hours: 1.811
+    expected_label: 1
