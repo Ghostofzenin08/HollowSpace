@@ -1,0 +1,57 @@
+{
+  "targets": [
+    {
+      "name": "Kepler-90i",
+      "kepid": 11442793,
+      "expected_label": 1,
+      "prediction": {
+        "probability": 0.8684313893318176,
+        "mean_member_prob": 0.7171902894973755,
+        "std_member_prob": 0.23664639978561233,
+        "mean_logit": 2.7073897913098337,
+        "n_members": 5
+      },
+      "figure": "artifacts\\rediscovery\\kepler-90i_gradcam.png"
+    },
+    {
+      "name": "Kepler-10b",
+      "kepid": 11904151,
+      "expected_label": 1,
+      "prediction": {
+        "probability": 0.5652815103530884,
+        "mean_member_prob": 0.5266321375966072,
+        "std_member_prob": 0.29803804064174966,
+        "mean_logit": 0.37677191495895385,
+        "n_members": 5
+      },
+      "figure": "artifacts\\rediscovery\\kepler-10b_gradcam.png"
+    },
+    {
+      "name": "Held-Out Eclipsing Binary (TCE 11409698_01)",
+      "kepid": 11409698,
+      "expected_label": 0,
+      "prediction": {
+        "probability": 0.5617849230766296,
+        "mean_member_prob": 0.525947567820549,
+        "std_member_prob": 0.2968205465741181,
+        "mean_logit": 0.35637693405151366,
+        "n_members": 5
+      },
+      "figure": "artifacts\\rediscovery\\held-out_eclipsing_binary_tce_11409698_01_gradcam.png"
+    },
+    {
+      "name": "Held-Out Eclipsing Binary (TCE 2973509_01)",
+      "kepid": 2973509,
+      "expected_label": 0,
+      "prediction": {
+        "probability": 0.11573987454175949,
+        "mean_member_prob": 0.2431801005732268,
+        "std_member_prob": 0.2648911062827231,
+        "mean_logit": -2.9171993494033814,
+        "n_members": 5
+      },
+      "figure": "artifacts\\rediscovery\\held-out_eclipsing_binary_tce_2973509_01_gradcam.png"
+    }
+  ],
+  "hero_figure": "artifacts\\rediscovery\\kepler90i_vs_eclipsing_binary.png"
+}
