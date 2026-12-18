@@ -1,0 +1,27 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Large astronomical data & raw FITS
+data/raw/
+data/cache/
+data/processed/astronet_dr24_views.h5
+*.fits
+*.fits.gz
+*.tfrecord*
+*.hdf5
+
+# Heavy 10.5M-param 2018 baseline weights (121 MB; re-trainable via Colab notebook)
+# Compact 2.2 MB AstroResNet-1D checkpoints are kept for turnkey inference & demo
+artifacts/checkpoints/astronet/*.pt
+artifacts/checkpoints/astronet/*.pth
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
