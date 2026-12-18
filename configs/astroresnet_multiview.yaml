@@ -1,0 +1,28 @@
+model:
+  name: "astroresnet_1d"
+  global_bins: 2001
+  local_bins: 201
+  use_multiview: true        # Uses [local, odd, even] (3 channels) + secondary (1 channel)
+  global_channels: [16, 32, 64, 128, 128]
+  local_channels: [16, 32, 64]
+  secondary_channels: [16, 32]
+  kernel_size: 5
+  dropout: 0.3
+  head_dims: [256, 128]
+
+augmentation:
+  reverse_prob: 0.5
+  phase_jitter_bins: 2
+  gaussian_noise_std: 0.015
+
+training:
+  seed: 42
+  batch_size: 64
+  epochs: 40
+  learning_rate: 1.0e-3
+  weight_decay: 1.0e-4
+  loss: "bce"
+  use_pos_weight: true
+  early_stopping_patience: 8
+  ensemble_size: 5
+  checkpoint_dir: "artifacts/checkpoints/astroresnet"
