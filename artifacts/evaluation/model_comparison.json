@@ -1,0 +1,650 @@
+{
+  "models": {
+    "dummy_stratified": {
+      "test_metrics": {
+        "n_samples": 32,
+        "positive_rate": 0.34375,
+        "pr_auc": 0.3181818181818182,
+        "roc_auc": 0.42207792207792205,
+        "accuracy": 0.46875,
+        "precision": 0.25,
+        "recall": 0.2727272727272727,
+        "f1": 0.2608695652173913,
+        "recall_at_90_prec": 0.0,
+        "recall_at_95_prec": 0.0,
+        "brier_score": 0.53125,
+        "ece": 0.53125,
+        "confusion_matrix": {
+          "tn": 12,
+          "fp": 9,
+          "fn": 8,
+          "tp": 3
+        }
+      },
+      "bootstrap_95_ci": {
+        "pr_auc": {
+          "mean": 0.3286444690120947,
+          "ci_low": 0.17287878787878788,
+          "ci_high": 0.49635416666666665
+        },
+        "roc_auc": {
+          "mean": 0.42695494885556706,
+          "ci_low": 0.2544620114185332,
+          "ci_high": 0.6039109730848861
+        },
+        "f1": {
+          "mean": 0.2546216200745612,
+          "ci_low": 0.0,
+          "ci_high": 0.5
+        },
+        "brier_score": {
+          "mean": 0.525,
+          "ci_low": 0.37421875000000004,
+          "ci_high": 0.71875
+        }
+      },
+      "slice_analysis": {
+        "by_av_training_set": {
+          "PC": {
+            "count": 11,
+            "recovery_rate": 0.2727272727272727,
+            "mean_prob": 0.2727272727272727
+          },
+          "AFP": {
+            "count": 17,
+            "rejection_rate": 0.5294117647058824,
+            "mean_prob": 0.47058823529411764
+          },
+          "NTP": {
+            "count": 4,
+            "rejection_rate": 0.75,
+            "mean_prob": 0.25
+          }
+        },
+        "by_snr_bucket": {},
+        "by_depth_bucket": {},
+        "top_false_positive_indices": [
+          1,
+          2,
+          7,
+          8,
+          9,
+          11,
+          20,
+          25,
+          30
+        ],
+        "top_false_negative_indices": [
+          0,
+          13,
+          14,
+          15,
+          17,
+          26,
+          27,
+          29
+        ]
+      }
+    },
+    "logistic_regression_views": {
+      "test_metrics": {
+        "n_samples": 32,
+        "positive_rate": 0.34375,
+        "pr_auc": 0.9562770562770564,
+        "roc_auc": 0.974025974025974,
+        "accuracy": 0.90625,
+        "precision": 0.8333333333333334,
+        "recall": 0.9090909090909091,
+        "f1": 0.8695652173913043,
+        "recall_at_90_prec": 0.8181818181818182,
+        "recall_at_95_prec": 0.7272727272727273,
+        "brier_score": 0.07807773667698445,
+        "ece": 0.11360237008193508,
+        "confusion_matrix": {
+          "tn": 19,
+          "fp": 2,
+          "fn": 1,
+          "tp": 10
+        }
+      },
+      "bootstrap_95_ci": {
+        "pr_auc": {
+          "mean": 0.9556527442264441,
+          "ci_low": 0.8464658119658119,
+          "ci_high": 1.0
+        },
+        "roc_auc": {
+          "mean": 0.9739615056029972,
+          "ci_low": 0.9133969155844156,
+          "ci_high": 1.0
+        },
+        "f1": {
+          "mean": 0.8658563527245785,
+          "ci_low": 0.6666666666666666,
+          "ci_high": 1.0
+        },
+        "brier_score": {
+          "mean": 0.07769617222607977,
+          "ci_low": 0.03540789020623934,
+          "ci_high": 0.12843256243330117
+        }
+      },
+      "slice_analysis": {
+        "by_av_training_set": {
+          "PC": {
+            "count": 11,
+            "recovery_rate": 0.9090909090909091,
+            "mean_prob": 0.7677235224030234
+          },
+          "AFP": {
+            "count": 17,
+            "rejection_rate": 0.8823529411764706,
+            "mean_prob": 0.20677272022208748
+          },
+          "NTP": {
+            "count": 4,
+            "rejection_rate": 1.0,
+            "mean_prob": 0.17540673911571503
+          }
+        },
+        "by_snr_bucket": {},
+        "by_depth_bucket": {},
+        "top_false_positive_indices": [
+          30,
+          9
+        ],
+        "top_false_negative_indices": [
+          15
+        ]
+      }
+    },
+    "lightgbm_physics": {
+      "test_metrics": {
+        "n_samples": 32,
+        "positive_rate": 0.34375,
+        "pr_auc": 0.7470460095460096,
+        "roc_auc": 0.9047619047619047,
+        "accuracy": 0.8125,
+        "precision": 0.6666666666666666,
+        "recall": 0.9090909090909091,
+        "f1": 0.7692307692307693,
+        "recall_at_90_prec": 0.0,
+        "recall_at_95_prec": 0.0,
+        "brier_score": 0.12815310232752591,
+        "ece": 0.21189268957823515,
+        "confusion_matrix": {
+          "tn": 16,
+          "fp": 5,
+          "fn": 1,
+          "tp": 10
+        }
+      },
+      "bootstrap_95_ci": {
+        "pr_auc": {
+          "mean": 0.7880497824541955,
+          "ci_low": 0.5038514610389611,
+          "ci_high": 0.9889899132730016
+        },
+        "roc_auc": {
+          "mean": 0.9070343420456125,
+          "ci_low": 0.7832954545454546,
+          "ci_high": 0.9916725708502024
+        },
+        "f1": {
+          "mean": 0.7592918842096908,
+          "ci_low": 0.5333333333333333,
+          "ci_high": 0.923170731707317
+        },
+        "brier_score": {
+          "mean": 0.12815154904558593,
+          "ci_low": 0.0830526056186199,
+          "ci_high": 0.18535284495335785
+        }
+      },
+      "slice_analysis": {
+        "by_av_training_set": {
+          "PC": {
+            "count": 11,
+            "recovery_rate": 0.9090909090909091,
+            "mean_prob": 0.6802829856222327
+          },
+          "AFP": {
+            "count": 17,
+            "rejection_rate": 0.7058823529411765,
+            "mean_prob": 0.33767205476760864
+          },
+          "NTP": {
+            "count": 4,
+            "rejection_rate": 1.0,
+            "mean_prob": 0.20301879942417145
+          }
+        },
+        "by_snr_bucket": {},
+        "by_depth_bucket": {},
+        "top_false_positive_indices": [
+          30,
+          31,
+          9,
+          6,
+          23
+        ],
+        "top_false_negative_indices": [
+          12
+        ]
+      }
+    },
+    "astronet_1d": {
+      "test_metrics": {
+        "n_samples": 32,
+        "positive_rate": 0.34375,
+        "pr_auc": 0.5221974994702268,
+        "roc_auc": 0.7575757575757577,
+        "accuracy": 0.65625,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "recall_at_90_prec": 0.0,
+        "recall_at_95_prec": 0.0,
+        "brier_score": 0.24052776049006444,
+        "ece": 0.12257966678589582,
+        "confusion_matrix": {
+          "tn": 21,
+          "fp": 0,
+          "fn": 11,
+          "tp": 0
+        }
+      },
+      "bootstrap_95_ci": {
+        "pr_auc": {
+          "mean": 0.5623776152274841,
+          "ci_low": 0.3173694176194176,
+          "ci_high": 0.8425475872167046
+        },
+        "roc_auc": {
+          "mean": 0.7573022760188369,
+          "ci_low": 0.5714141122035858,
+          "ci_high": 0.9167045454545454
+        },
+        "f1": {
+          "mean": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0
+        },
+        "brier_score": {
+          "mean": 0.24023637261444664,
+          "ci_low": 0.23001234203945564,
+          "ci_high": 0.2510492722499788
+        }
+      },
+      "slice_analysis": {
+        "by_av_training_set": {
+          "PC": {
+            "count": 11,
+            "recovery_rate": 0.0,
+            "mean_prob": 0.4664518318393014
+          },
+          "AFP": {
+            "count": 17,
+            "rejection_rate": 1.0,
+            "mean_prob": 0.46627913853701425
+          },
+          "NTP": {
+            "count": 4,
+            "rejection_rate": 1.0,
+            "mean_prob": 0.46620845794677734
+          }
+        },
+        "by_snr_bucket": {
+          "low_snr_<10": {
+            "n_samples": 9,
+            "positive_rate": 0.0,
+            "pr_auc": 0.0,
+            "roc_auc": 0.5,
+            "accuracy": 1.0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.0,
+            "recall_at_95_prec": 0.0,
+            "brier_score": 0.21732157748641878,
+            "ece": 0.4661775992976295,
+            "confusion_matrix": {
+              "tn": 9,
+              "fp": 0,
+              "fn": 0,
+              "tp": 0
+            }
+          },
+          "mid_snr_10_25": {
+            "n_samples": 8,
+            "positive_rate": 0.375,
+            "pr_auc": 0.8055555555555556,
+            "roc_auc": 0.8666666666666667,
+            "accuracy": 0.625,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.3333333333333333,
+            "recall_at_95_prec": 0.3333333333333333,
+            "brier_score": 0.2426525857103229,
+            "ece": 0.09122441336512566,
+            "confusion_matrix": {
+              "tn": 5,
+              "fp": 0,
+              "fn": 3,
+              "tp": 0
+            }
+          },
+          "high_snr_>=25": {
+            "n_samples": 15,
+            "positive_rate": 0.5333333333333333,
+            "pr_auc": 0.5110771173271174,
+            "roc_auc": 0.4464285714285714,
+            "accuracy": 0.4666666666666667,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.0,
+            "recall_at_95_prec": 0.0,
+            "brier_score": 0.25331823017478067,
+            "ece": 0.06685629089673362,
+            "confusion_matrix": {
+              "tn": 7,
+              "fp": 0,
+              "fn": 8,
+              "tp": 0
+            }
+          }
+        },
+        "by_depth_bucket": {
+          "shallow_<500ppm": {
+            "n_samples": 21,
+            "positive_rate": 0.19047619047619047,
+            "pr_auc": 0.44805194805194803,
+            "roc_auc": 0.7941176470588236,
+            "accuracy": 0.8095238095238095,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.0,
+            "recall_at_95_prec": 0.0,
+            "brier_score": 0.230187293835194,
+            "ece": 0.27574763411567327,
+            "confusion_matrix": {
+              "tn": 17,
+              "fp": 0,
+              "fn": 4,
+              "tp": 0
+            }
+          },
+          "medium_500_2500ppm": {
+            "n_samples": 6,
+            "positive_rate": 0.8333333333333334,
+            "pr_auc": 0.71,
+            "roc_auc": 0.0,
+            "accuracy": 0.16666666666666666,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.0,
+            "recall_at_95_prec": 0.0,
+            "brier_score": 0.27346194955439646,
+            "ece": 0.3668237924575806,
+            "confusion_matrix": {
+              "tn": 1,
+              "fp": 0,
+              "fn": 5,
+              "tp": 0
+            }
+          },
+          "deep_>=2500ppm": {
+            "n_samples": 5,
+            "positive_rate": 0.4,
+            "pr_auc": 0.3666666666666667,
+            "roc_auc": 0.16666666666666669,
+            "accuracy": 0.6,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.0,
+            "recall_at_95_prec": 0.0,
+            "brier_score": 0.24443669356332176,
+            "ece": 0.06655835509300229,
+            "confusion_matrix": {
+              "tn": 3,
+              "fp": 0,
+              "fn": 2,
+              "tp": 0
+            }
+          }
+        },
+        "top_false_positive_indices": [],
+        "top_false_negative_indices": [
+          12,
+          3,
+          13,
+          26,
+          28,
+          17,
+          15,
+          0,
+          14,
+          27
+        ]
+      }
+    },
+    "astroresnet_1d": {
+      "test_metrics": {
+        "n_samples": 32,
+        "positive_rate": 0.34375,
+        "pr_auc": 0.9722550177095632,
+        "roc_auc": 0.9826839826839827,
+        "accuracy": 0.90625,
+        "precision": 0.7857142857142857,
+        "recall": 1.0,
+        "f1": 0.88,
+        "recall_at_90_prec": 0.9090909090909091,
+        "recall_at_95_prec": 0.8181818181818182,
+        "brier_score": 0.07789234447923893,
+        "ece": 0.13004614310193577,
+        "confusion_matrix": {
+          "tn": 18,
+          "fp": 3,
+          "fn": 0,
+          "tp": 11
+        }
+      },
+      "bootstrap_95_ci": {
+        "pr_auc": {
+          "mean": 0.9728455379079817,
+          "ci_low": 0.8857142857142858,
+          "ci_high": 1.0
+        },
+        "roc_auc": {
+          "mean": 0.9833759301871425,
+          "ci_low": 0.9374715909090908,
+          "ci_high": 1.0
+        },
+        "f1": {
+          "mean": 0.8739448327193998,
+          "ci_low": 0.7058823529411765,
+          "ci_high": 1.0
+        },
+        "brier_score": {
+          "mean": 0.0779025913563754,
+          "ci_low": 0.03152462687441584,
+          "ci_high": 0.13830693346714426
+        }
+      },
+      "slice_analysis": {
+        "by_av_training_set": {
+          "PC": {
+            "count": 11,
+            "recovery_rate": 1.0,
+            "mean_prob": 0.845474595373327
+          },
+          "AFP": {
+            "count": 17,
+            "rejection_rate": 0.8235294117647058,
+            "mean_prob": 0.23485808400437236
+          },
+          "NTP": {
+            "count": 4,
+            "rejection_rate": 1.0,
+            "mean_prob": 0.040346246503759176
+          }
+        },
+        "by_snr_bucket": {
+          "low_snr_<10": {
+            "n_samples": 9,
+            "positive_rate": 0.0,
+            "pr_auc": 0.0,
+            "roc_auc": 0.5,
+            "accuracy": 1.0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "recall_at_90_prec": 0.0,
+            "recall_at_95_prec": 0.0,
+            "brier_score": 0.011414675210965154,
+            "ece": 0.06789573786469796,
+            "confusion_matrix": {
+              "tn": 9,
+              "fp": 0,
+              "fn": 0,
+              "tp": 0
+            }
+          },
+          "mid_snr_10_25": {
+            "n_samples": 8,
+            "positive_rate": 0.375,
+            "pr_auc": 1.0,
+            "roc_auc": 1.0,
+            "accuracy": 0.875,
+            "precision": 0.75,
+            "recall": 1.0,
+            "f1": 0.8571428571428571,
+            "recall_at_90_prec": 1.0,
+            "recall_at_95_prec": 1.0,
+            "brier_score": 0.06134299723586568,
+            "ece": 0.1618209951557219,
+            "confusion_matrix": {
+              "tn": 4,
+              "fp": 1,
+              "fn": 0,
+              "tp": 3
+            }
+          },
+          "high_snr_>=25": {
+            "n_samples": 15,
+            "positive_rate": 0.5333333333333333,
+            "pr_auc": 0.959375,
+            "roc_auc": 0.9464285714285714,
+            "accuracy": 0.8666666666666667,
+            "precision": 0.8,
+            "recall": 1.0,
+            "f1": 0.8888888888888888,
+            "recall_at_90_prec": 0.75,
+            "recall_at_95_prec": 0.75,
+            "brier_score": 0.1266052645700023,
+            "ece": 0.1503897984822591,
+            "confusion_matrix": {
+              "tn": 5,
+              "fp": 2,
+              "fn": 0,
+              "tp": 8
+            }
+          }
+        },
+        "by_depth_bucket": {
+          "shallow_<500ppm": {
+            "n_samples": 21,
+            "positive_rate": 0.19047619047619047,
+            "pr_auc": 1.0,
+            "roc_auc": 1.0,
+            "accuracy": 0.9047619047619048,
+            "precision": 0.6666666666666666,
+            "recall": 1.0,
+            "f1": 0.8,
+            "recall_at_90_prec": 1.0,
+            "recall_at_95_prec": 1.0,
+            "brier_score": 0.04794107581902404,
+            "ece": 0.13426141781244602,
+            "confusion_matrix": {
+              "tn": 15,
+              "fp": 2,
+              "fn": 0,
+              "tp": 4
+            }
+          },
+          "medium_500_2500ppm": {
+            "n_samples": 6,
+            "positive_rate": 0.8333333333333334,
+            "pr_auc": 1.0,
+            "roc_auc": 1.0,
+            "accuracy": 0.8333333333333334,
+            "precision": 0.8333333333333334,
+            "recall": 1.0,
+            "f1": 0.9090909090909091,
+            "recall_at_90_prec": 1.0,
+            "recall_at_95_prec": 1.0,
+            "brier_score": 0.13055869212740312,
+            "ece": 0.04441439112027479,
+            "confusion_matrix": {
+              "tn": 0,
+              "fp": 1,
+              "fn": 0,
+              "tp": 5
+            }
+          },
+          "deep_>=2500ppm": {
+            "n_samples": 5,
+            "positive_rate": 0.4,
+            "pr_auc": 1.0,
+            "roc_auc": 1.0,
+            "accuracy": 1.0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "recall_at_90_prec": 1.0,
+            "recall_at_95_prec": 1.0,
+            "brier_score": 0.14048805567434447,
+            "ece": 0.3216946303844452,
+            "confusion_matrix": {
+              "tn": 3,
+              "fp": 0,
+              "fn": 0,
+              "tp": 2
+            }
+          }
+        },
+        "top_false_positive_indices": [
+          30,
+          9,
+          31
+        ],
+        "top_false_negative_indices": []
+      }
+    }
+  },
+  "pairwise_tests": {
+    "astroresnet_1d_vs_logistic_regression_views": {
+      "mean_diff_b_minus_a": 0.017192793681537723,
+      "ci_low": -0.014088203463203455,
+      "ci_high": 0.08333333333333337,
+      "p_value": 0.622
+    },
+    "astroresnet_1d_vs_lightgbm_physics": {
+      "mean_diff_b_minus_a": 0.18479575545378615,
+      "ci_low": 0.005494505494505472,
+      "ci_high": 0.41829149578491687,
+      "p_value": 0.034
+    },
+    "astroresnet_1d_vs_astronet_1d": {
+      "mean_diff_b_minus_a": 0.41046792268049764,
+      "ci_low": 0.14018731268731274,
+      "ci_high": 0.6588897907647907,
+      "p_value": 0.002
+    }
+  }
+}
