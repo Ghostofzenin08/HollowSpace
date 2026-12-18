@@ -1,0 +1,76 @@
+[project]
+name = "exoplanet-finder"
+version = "0.1.0"
+description = "HollowSpace: 1D CNN exoplanet transit detector on NASA Kepler DR24 light curves separating planet candidates from eclipsing binaries."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "astropy>=6.0,<8.0",
+    "h5py>=3.11",
+    "lightgbm>=4.5",
+    "lightkurve>=2.6.0",
+    "matplotlib>=3.9",
+    "numpy>=1.26,<2.3",
+    "pandas>=2.2,<3.0.0",
+    "protobuf>=4.25",
+    "pyarrow>=17.0",
+    "pyyaml>=6.0",
+    "requests>=2.32",
+    "scikit-learn>=1.5",
+    "scipy>=1.13",
+    "seaborn>=0.13",
+    "streamlit>=1.39",
+    "torch>=2.4",
+    "tqdm>=4.66",
+    "wotan>=1.10",
+]
+
+[project.urls]
+Repository = "https://github.com/Ghostofzenin08/HollowSpace"
+
+[project.optional-dependencies]
+dev = [
+    "ipykernel>=6.29",
+    "nbformat>=5.10",
+    "pytest>=8.3",
+    "ruff>=0.7",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/exoplanet_finder"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=6.29",
+    "nbformat>=5.10",
+    "pytest>=8.3",
+    "ruff>=0.7",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
