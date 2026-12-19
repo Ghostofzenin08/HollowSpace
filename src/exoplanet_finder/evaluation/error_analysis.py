@@ -86,7 +86,7 @@ def generate_comparison_report(
     n_boot: int = 1000,
 ) -> dict[str, Any]:
     """Compare all baseline and 1D CNN models on identical test predictions."""
-    report: dict[str, Any] = {"models": {}, "pairwise_tests": {}}
+    report: dict[str, Any] = {"dataset_summary": {}, "models": {}, "pairwise_tests": {}}
     loaded: dict[str, dict[str, np.ndarray]] = {}
 
     for name, npz_path in prediction_files.items():
@@ -98,8 +98,24 @@ def generate_comparison_report(
 
         y_test = data["test_labels"]
         p_test = data["test_probs"]
-        metrics = compute_classification_metrics(y_test, p_test)
-        cis = bootstrap_metric_cis(y_test, p_test, n_boot=n_boot)
+        av_arr = np.asarray([str(x) for x in data["test_av_class"]])
+        groups = data.get("test_kepid")
+        if not report["dataset_summary"]:
+            report["dataset_summary"] = {
+                "n_test_tces": int(len(y_test)),
+                "n_test_kepids": int(len(np.unique(groups))) if groups is not None else None,
+                "N_PC": int(np.sum(av_arr == "PC")),
+                "N_AFP": int(np.sum(av_arr == "AFP")),
+                "N_NTP": int(np.sum(av_arr == "NTP")),
+            }
+
+        val_thr_arr = data.get("val_optimal_threshold")
+        val_thr = float(val_thr_arr[0]) if val_thr_arr is not None and len(val_thr_arr) > 0 else None
+
+        metrics = compute_classification_metrics(
+            y_test, p_test, threshold=0.5, val_optimal_threshold=val_thr
+        )
+        cis = bootstrap_metric_cis(y_test, p_test, n_boot=n_boot, groups=groups)
         slices = slice_error_analysis(
             y_test,
             p_test,
@@ -107,17 +123,30 @@ def generate_comparison_report(
             snr=data.get("test_snr"),
             depth=data.get("test_depth"),
         )
-        report["models"][name] = {
+        entry: dict[str, Any] = {
             "test_metrics": metrics,
             "bootstrap_95_ci": cis,
             "slice_analysis": slices,
         }
+        meta_path = npz_path.parent / "ensemble_meta.json"
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            entry["calibration_summary"] = {
+                "calibration_method": meta.get("calibration_method", "temperature"),
+                "temperature": meta.get("temperature", 1.0),
+                "calibration_bias": meta.get("calibration_bias", 0.0),
+                "val_calibration": meta.get("val_calibration"),
+                "test_calibration": meta.get("test_calibration"),
+                "n_params": meta.get("n_params"),
+            }
+        report["models"][name] = entry
 
-    # Paired bootstrap comparison of deep CNNs vs LightGBM and AstroNet vs AstroResNet
+    # Paired star-cluster bootstrap comparisons against winning 5-view AstroResNet-1D
     pairs = [
         ("logistic_regression_views", "astroresnet_1d"),
         ("lightgbm_physics", "astroresnet_1d"),
         ("astronet_1d", "astroresnet_1d"),
+        ("astroresnet_1d_2view", "astroresnet_1d"),
     ]
     for a, b in pairs:
         if a in loaded and b in loaded and len(loaded[a]["test_labels"]) == len(loaded[b]["test_labels"]):
@@ -126,6 +155,7 @@ def generate_comparison_report(
                 loaded[a]["test_probs"],
                 loaded[b]["test_probs"],
                 n_boot=n_boot,
+                groups=loaded[a].get("test_kepid"),
             )
 
     output_json.parent.mkdir(parents=True, exist_ok=True)
@@ -139,6 +169,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate unified test comparison report.")
     parser.add_argument("--baseline-dir", default="artifacts/baselines")
     parser.add_argument("--astronet-dir", default="artifacts/checkpoints/astronet")
+    parser.add_argument("--astroresnet-2view-dir", default="artifacts/checkpoints/astroresnet_2view")
     parser.add_argument("--astroresnet-dir", default="artifacts/checkpoints/astroresnet")
     parser.add_argument("--output", default="artifacts/evaluation/model_comparison.json")
     parser.add_argument("--n-boot", type=int, default=1000)
@@ -150,14 +181,23 @@ def main() -> None:
         "logistic_regression_views": bdir / "logistic_regression_views_preds.npz",
         "lightgbm_physics": bdir / "lightgbm_physics_preds.npz",
         "astronet_1d": Path(args.astronet_dir) / "predictions.npz",
+        "astroresnet_1d_2view": Path(args.astroresnet_2view_dir) / "predictions.npz",
         "astroresnet_1d": Path(args.astroresnet_dir) / "predictions.npz",
     }
     report = generate_comparison_report(files, Path(args.output), n_boot=args.n_boot)
+    ds = report.get("dataset_summary", {})
+    if ds:
+        print(
+            f"Test cohort: n={ds.get('n_test_tces')} TCEs ({ds.get('n_test_kepids')} stars) | "
+            f"N_PC={ds.get('N_PC')}, N_AFP={ds.get('N_AFP')}, N_NTP={ds.get('N_NTP')}"
+        )
     for m_name, m_data in report["models"].items():
         tm = m_data["test_metrics"]
+        f1_opt = tm.get("f1_val_tuned")
+        opt_str = f" | F1@thr*={f1_opt:.4f}" if f1_opt is not None else ""
         print(
             f"{m_name:28s} | PR-AUC={tm['pr_auc']:.4f} | ROC-AUC={tm['roc_auc']:.4f} "
-            f"| F1={tm['f1']:.4f} | Brier={tm['brier_score']:.4f}"
+            f"| F1@0.5={tm['f1']:.4f}{opt_str} | ECE={tm['ece']:.4f} | Brier={tm['brier_score']:.4f}"
         )
 
 
