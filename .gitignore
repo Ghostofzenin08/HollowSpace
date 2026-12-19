@@ -21,6 +21,14 @@ data/processed/astronet_dr24_views.h5
 artifacts/checkpoints/astronet/*.pt
 artifacts/checkpoints/astronet/*.pth
 
+# Frontend build artifacts & deps
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env*.local
+frontend/tsconfig.tsbuildinfo
+frontend/next-env.d.ts
+
 # OS / IDE
 .DS_Store
 Thumbs.db
