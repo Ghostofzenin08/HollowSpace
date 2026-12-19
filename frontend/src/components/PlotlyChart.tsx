@@ -11,6 +11,14 @@ interface PlotlyChartProps {
   onPointClick?: (x: number, y: number) => void;
 }
 
+let plotlyLoader: Promise<any> | null = null;
+function loadPlotly() {
+  if (!plotlyLoader) {
+    plotlyLoader = import("plotly.js-cartesian-dist-min").then((mod) => mod.default || mod);
+  }
+  return plotlyLoader;
+}
+
 export default function PlotlyChart({
   data,
   layout,
@@ -20,10 +28,22 @@ export default function PlotlyChart({
   onPointClick,
 }: PlotlyChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const onPointClickRef = useRef(onPointClick);
+  onPointClickRef.current = onPointClick;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    return () => {
+      if (el && plotlyLoader) {
+        plotlyLoader.then((plotlyMod) => plotlyMod?.purge?.(el)).catch(() => {});
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
     let plotlyMod: any = null;
+    let rafId: number | null = null;
     const el = containerRef.current;
     if (!el) return;
 
@@ -34,6 +54,7 @@ export default function PlotlyChart({
       margin: { l: 50, r: 18, t: 36, b: 40 },
       height,
       autosize: true,
+      ...layout,
       xaxis: {
         gridcolor: "rgba(148, 163, 184, 0.12)",
         zerolinecolor: "rgba(148, 163, 184, 0.2)",
@@ -44,7 +65,6 @@ export default function PlotlyChart({
         zerolinecolor: "rgba(148, 163, 184, 0.2)",
         ...(layout.yaxis || {}),
       },
-      ...layout,
     };
 
     const mergedConfig = {
@@ -54,34 +74,46 @@ export default function PlotlyChart({
       ...config,
     };
 
-    import("plotly.js-cartesian-dist-min").then((mod) => {
+    loadPlotly().then((mod) => {
       if (!active || !containerRef.current) return;
-      plotlyMod = mod.default || mod;
+      plotlyMod = mod;
       plotlyMod.react(containerRef.current, data, mergedLayout, mergedConfig).then(() => {
-        if (!active || !containerRef.current || !onPointClick) return;
+        if (!active || !containerRef.current) return;
         const plotEl = containerRef.current as any;
         plotEl.removeAllListeners?.("plotly_click");
-        plotEl.on?.("plotly_click", (evt: any) => {
-          const pt = evt?.points?.[0];
-          if (pt && typeof pt.x === "number" && typeof pt.y === "number") {
-            onPointClick(pt.x, pt.y);
-          }
-        });
+        if (onPointClickRef.current) {
+          plotEl.on?.("plotly_click", (evt: any) => {
+            const pt = evt?.points?.[0];
+            if (pt && typeof pt.x === "number" && typeof pt.y === "number") {
+              onPointClickRef.current?.(pt.x, pt.y);
+            }
+          });
+        }
       });
     });
 
     const ro = new ResizeObserver(() => {
-      if (plotlyMod && containerRef.current) {
-        plotlyMod.Plots?.resize(containerRef.current);
-      }
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        if (plotlyMod && containerRef.current) {
+          plotlyMod.Plots?.resize(containerRef.current);
+        }
+      });
     });
     ro.observe(el);
 
     return () => {
       active = false;
+      if (rafId !== null) cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [data, layout, config, height, onPointClick]);
+  }, [data, layout, config, height]);
 
-  return <div ref={containerRef} className={`w-full ${className}`} style={{ minHeight: height }} />;
+  return (
+    <div
+      ref={containerRef}
+      className={`w-full rounded-lg bg-[#090e1c]/40 ${className}`}
+      style={{ minHeight: height }}
+    />
+  );
 }
