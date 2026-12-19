@@ -7,7 +7,7 @@ import type { AnalysisBundle, PixelDiagnostic } from "@/lib/api";
 
 interface PrimaryPlotsProps {
   bundle: AnalysisBundle;
-  onRefold?: (period: number, t0: number, durationHours: number) => Promise<void>;
+  onRefold?: (period: number, t0: number, durationHours: number, optimizeT0?: boolean) => Promise<void>;
   refolding?: boolean;
 }
 
@@ -78,8 +78,22 @@ export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps)
       xaxis: { title: "Trial Period (d)", type: "log" },
       yaxis: { title: "Power (SNR)" },
       showlegend: false,
+      shapes:
+        bundle.ephemeris.period > 0
+          ? [
+              {
+                type: "line",
+                x0: bundle.ephemeris.period,
+                x1: bundle.ephemeris.period,
+                y0: 0,
+                y1: 1,
+                yref: "paper",
+                line: { color: "#F59E0B", width: 1.5, dash: "dot" },
+              },
+            ]
+          : [],
     }),
-    []
+    [bundle.ephemeris.period]
   );
 
   const globalTraces = useMemo(() => {
@@ -177,7 +191,7 @@ export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps)
     (clickedPeriod: number) => {
       if (onRefold && clickedPeriod > 0.1) {
         setPeriodInput(clickedPeriod.toFixed(5));
-        onRefold(clickedPeriod, bundle.ephemeris.t0, bundle.ephemeris.duration_hours);
+        onRefold(clickedPeriod, bundle.ephemeris.t0, bundle.ephemeris.duration_hours, true);
       }
     },
     [onRefold, bundle.ephemeris.t0, bundle.ephemeris.duration_hours]
@@ -208,6 +222,18 @@ export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps)
                 {bundle.n_points.toLocaleString()} cadences
               </span>
             ) : null}
+            <span className="rounded border border-[#222730] bg-[#0B0D10] px-2 py-0.5 font-mono tabular-nums text-[11px] text-[#E6EAF0]">
+              P={bundle.ephemeris.period.toFixed(4)} d
+            </span>
+            <span
+              className={`rounded border px-2 py-0.5 font-mono tabular-nums text-[11px] font-medium ${
+                bundle.prediction.probability >= 0.5
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+              }`}
+            >
+              P(Planet) {(bundle.prediction.probability * 100).toFixed(1)}%
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -359,7 +385,12 @@ export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps)
             >
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                  Periodogram ({(bundle.search_method || "bls").toUpperCase()})
+                  Periodogram (
+                  {(bundle.search_method === "interactive_refold"
+                    ? "bls"
+                    : bundle.search_method || "bls"
+                  ).toUpperCase()}
+                  )
                 </h3>
                 <span className="font-mono text-[11px] text-[#6B7280]">
                   Click peak to refold
