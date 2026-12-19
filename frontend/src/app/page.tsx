@@ -98,7 +98,7 @@ export default function HomePage() {
           period: reqMode === "manual" ? (opts?.period ?? parseFloat(manualPeriod)) : undefined,
           t0: reqMode === "manual" ? (opts?.t0 ?? parseFloat(manualT0)) : undefined,
           duration_hours: reqMode === "manual" ? (opts?.duration_hours ?? parseFloat(manualDur)) : undefined,
-          max_segments: reqMission === "tess" ? 3 : 6,
+          max_segments: reqMission === "tess" ? 2 : 4,
         },
         (p) => setProgress(p)
       );
