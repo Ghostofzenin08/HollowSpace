@@ -19,10 +19,14 @@ training:
   seed: 42
   batch_size: 64
   epochs: 40
+  min_epochs: 8
+  warmup_epochs: 2
   learning_rate: 1.0e-3
   weight_decay: 1.0e-4
+  lr_schedule: "cosine"
   loss: "bce"
-  use_pos_weight: true
+  use_pos_weight: false
+  calibration: "temperature"
   early_stopping_patience: 8
   ensemble_size: 5
   checkpoint_dir: "artifacts/checkpoints/astroresnet"
