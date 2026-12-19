@@ -11,7 +11,7 @@ import numpy as np
 from astropy.timeseries import BoxLeastSquares
 
 from exoplanet_finder.data.preprocessing import (
-    _savgol_fallback,
+    _numpy_biweight_detrend,
     remove_asymmetric_outliers,
     remove_non_finite,
     split_on_gaps,
@@ -97,9 +97,13 @@ def blind_detrend(
                     edge_cutoff=0.0,
                 )
             except Exception:
-                det, trend = _savgol_fallback(seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length)
+                det, trend = _numpy_biweight_detrend(
+                    seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length
+                )
         else:
-            det, trend = _savgol_fallback(seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length)
+            det, trend = _numpy_biweight_detrend(
+                seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length
+            )
 
         ok = np.isfinite(det) & np.isfinite(trend)
         if ok.any():
