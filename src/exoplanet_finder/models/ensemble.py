@@ -9,12 +9,11 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn as nn
-from scipy.optimize import minimize_scalar
+from scipy.optimize import minimize, minimize_scalar
 from scipy.special import expit
 
 from exoplanet_finder.models.astronet import AstroNet1D
 from exoplanet_finder.models.astroresnet import AstroResNet1D
-from exoplanet_finder.models.astroresnet_v2 import AstroResNetV2
 
 
 def build_model(model_cfg: dict[str, Any]) -> nn.Module:
@@ -50,12 +49,6 @@ def build_model(model_cfg: dict[str, Any]) -> nn.Module:
             head_dims=model_cfg.get("head_dims"),
             dropout=float(model_cfg.get("dropout", 0.3)),
         )
-    if name == "astroresnet_v2":
-        return AstroResNetV2(
-            kernel_size=int(model_cfg.get("kernel_size", 5)),
-            dropout=float(model_cfg.get("dropout", 0.3)),
-            modality_dropout_p=float(model_cfg.get("modality_dropout_p", 0.15)),
-        )
     raise ValueError(f"Unknown model name: {name}")
 
 
@@ -73,9 +66,60 @@ def fit_temperature_scaling(val_logits: np.ndarray, val_labels: np.ndarray) -> f
     return float(res.x) if res.success else 1.0
 
 
-def apply_temperature(logits: np.ndarray, temperature: float) -> np.ndarray:
+def fit_platt_scaling(val_logits: np.ndarray, val_labels: np.ndarray) -> tuple[float, float]:
+    """Fit 2-parameter affine calibration (T, bias) for class-weighted models: sigmoid((z + b) / T)."""
+    logits = np.asarray(val_logits, dtype=np.float64)
+    y = np.asarray(val_labels, dtype=np.float64)
+
+    def nll(params: np.ndarray) -> float:
+        temp = max(float(params[0]), 1e-4)
+        bias = float(params[1])
+        scaled = (logits + bias) / temp
+        return float(np.mean(np.maximum(scaled, 0.0) - scaled * y + np.log1p(np.exp(-np.abs(scaled)))))
+
+    res = minimize(
+        nll,
+        x0=np.array([1.0, 0.0], dtype=np.float64),
+        bounds=[(0.15, 5.0), (-5.0, 5.0)],
+        method="L-BFGS-B",
+    )
+    if res.success:
+        return float(res.x[0]), float(res.x[1])
+    return fit_temperature_scaling(logits, y), 0.0
+
+
+def apply_temperature(logits: np.ndarray, temperature: float, bias: float = 0.0) -> np.ndarray:
     """Convert raw logits into calibrated probabilities."""
-    return expit(np.asarray(logits, dtype=np.float64) / max(float(temperature), 1e-4)).astype(np.float32)
+    z = np.asarray(logits, dtype=np.float64) + float(bias)
+    return expit(z / max(float(temperature), 1e-4)).astype(np.float32)
+
+
+def find_optimal_f1_threshold(
+    val_probs: np.ndarray,
+    val_labels: np.ndarray,
+    grid_size: int = 181,
+) -> float:
+    """Select F1-maximizing operating threshold strictly on the validation fold."""
+    y = np.asarray(val_labels, dtype=np.int64)
+    p = np.asarray(val_probs, dtype=np.float64)
+    if len(y) == 0 or len(np.unique(y)) < 2:
+        return 0.5
+
+    thresholds = np.linspace(0.05, 0.95, grid_size)
+    best_thr = 0.5
+    best_f1 = -1.0
+    for thr in thresholds:
+        pred = p >= thr
+        tp = float(np.sum(pred & (y == 1)))
+        fp = float(np.sum(pred & (y == 0)))
+        fn = float(np.sum((~pred) & (y == 1)))
+        denom = 2.0 * tp + fp + fn
+        f1 = (2.0 * tp / denom) if denom > 0.0 else 0.0
+        # Break exact ties closer to 0.5
+        if f1 > best_f1 + 1e-9 or (abs(f1 - best_f1) <= 1e-9 and abs(thr - 0.5) < abs(best_thr - 0.5)):
+            best_f1 = f1
+            best_thr = float(thr)
+    return round(best_thr, 4)
 
 
 class ExoplanetEnsemble:
@@ -85,12 +129,14 @@ class ExoplanetEnsemble:
         self,
         models: list[nn.Module],
         temperature: float = 1.0,
+        bias: float = 0.0,
         use_multiview: bool = False,
         device: torch.device | str = "cpu",
     ) -> None:
         self.device = torch.device(device)
         self.models = [m.to(self.device).eval() for m in models]
         self.temperature = float(temperature)
+        self.bias = float(bias)
         self.use_multiview = bool(use_multiview)
 
     @classmethod
@@ -109,6 +155,7 @@ class ExoplanetEnsemble:
         return cls(
             models=models,
             temperature=float(meta.get("temperature", 1.0)),
+            bias=float(meta.get("calibration_bias", 0.0)),
             use_multiview=bool(model_cfg.get("use_multiview", False)),
             device=device,
         )
@@ -142,10 +189,10 @@ class ExoplanetEnsemble:
         for m in self.models:
             logit = float(m(g_t, l_t, s_t).cpu().item())
             member_logits.append(logit)
-            member_probs.append(float(apply_temperature(np.array([logit]), self.temperature)[0]))
+            member_probs.append(float(apply_temperature(np.array([logit]), self.temperature, self.bias)[0]))
 
         mean_logit = float(np.mean(member_logits))
-        cal_prob = float(apply_temperature(np.array([mean_logit]), self.temperature)[0])
+        cal_prob = float(apply_temperature(np.array([mean_logit]), self.temperature, self.bias)[0])
         return {
             "probability": cal_prob,
             "mean_member_prob": float(np.mean(member_probs)),
