@@ -14,6 +14,7 @@ from scipy.special import expit
 
 from exoplanet_finder.models.astronet import AstroNet1D
 from exoplanet_finder.models.astroresnet import AstroResNet1D
+from exoplanet_finder.models.astroresnet_v2 import AstroResNetV2
 
 
 def build_model(model_cfg: dict[str, Any]) -> nn.Module:
@@ -48,6 +49,12 @@ def build_model(model_cfg: dict[str, Any]) -> nn.Module:
             kernel_size=int(model_cfg.get("kernel_size", 5)),
             head_dims=model_cfg.get("head_dims"),
             dropout=float(model_cfg.get("dropout", 0.3)),
+        )
+    if name == "astroresnet_v2":
+        return AstroResNetV2(
+            kernel_size=int(model_cfg.get("kernel_size", 5)),
+            dropout=float(model_cfg.get("dropout", 0.3)),
+            modality_dropout_p=float(model_cfg.get("modality_dropout_p", 0.15)),
         )
     raise ValueError(f"Unknown model name: {name}")
 
