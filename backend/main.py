@@ -41,6 +41,7 @@ from exoplanet_finder.inference.onnx_ensemble import OnnxExoplanetEnsemble
 from exoplanet_finder.search.blind_search import (
     blind_detrend,
     candidate_to_dict,
+    lock_single_period_ephemeris,
     run_blind_transit_search,
 )
 from exoplanet_finder.utils import get_project_root, load_yaml
@@ -214,8 +215,9 @@ def _run_full_analysis_bundle(
         period=period,
         t0=t0,
         duration_hours=duration_hours,
-        centroid_x=payload.centroid_x if payload.centroid_x is not None and len(payload.centroid_x) == len(t_det) else None,
-        centroid_y=payload.centroid_y if payload.centroid_y is not None and len(payload.centroid_y) == len(t_det) else None,
+        centroid_x=payload.centroid_x,
+        centroid_y=payload.centroid_y,
+        centroid_time=payload.time,
     )
 
     engine, engine_label = _get_onnx_or_torch()
@@ -229,7 +231,9 @@ def _run_full_analysis_bundle(
     pred["engine"] = engine_label
 
     cams = _compute_saliency(engine, engine_label, views)
-    scorecard = build_traffic_light_scorecard(views, diag)
+    scorecard = build_traffic_light_scorecard(
+        views, diag, period=period, duration_hours=duration_hours
+    )
 
     raw_t, raw_f = _downsample_xy(payload.time, payload.flux, max_points=3000)
     det_t, det_f = _downsample_xy(t_det, f_det, max_points=3000)
@@ -439,7 +443,9 @@ def inspect_test_tce(h5_idx: int) -> dict[str, Any]:
     pred["engine"] = engine_label
 
     cams = _compute_saliency(engine, engine_label, views)
-    scorecard = build_traffic_light_scorecard(views, diag=None)
+    scorecard = build_traffic_light_scorecard(
+        views, diag=None, period=period, duration_hours=duration_h
+    )
 
     ephemeris: dict[str, float] = {
         "period": round(period, 5),
@@ -620,12 +626,17 @@ def refold_cached_star(req: RefoldRequest) -> dict[str, Any]:
     payload = CACHE.get(req.cache_key)
     if payload is None:
         raise HTTPException(status_code=404, detail="Cached light curve expired; re-run star analysis first.")
+    period, t0, duration_hours = req.period, req.t0, req.duration_hours
+    if req.optimize_t0:
+        period, t0, duration_hours = lock_single_period_ephemeris(
+            payload.time, payload.flux, req.period, req.t0, req.duration_hours
+        )
     return _run_full_analysis_bundle(
         payload=payload,
         cache_key=req.cache_key,
-        period=req.period,
-        t0=req.t0,
-        duration_hours=req.duration_hours,
+        period=period,
+        t0=t0,
+        duration_hours=duration_hours,
         search_method="interactive_refold",
     )
 
@@ -728,6 +739,7 @@ def get_benchmarks() -> dict[str, Any]:
         "logistic_regression_views": ROOT / "artifacts/baselines/logistic_regression_views_preds.npz",
         "lightgbm_physics": ROOT / "artifacts/baselines/lightgbm_physics_preds.npz",
         "astronet_1d": ROOT / "artifacts/checkpoints/astronet/predictions.npz",
+        "astroresnet_1d_2view": ROOT / "artifacts/checkpoints/astroresnet_2view/predictions.npz",
         "astroresnet_1d": ROOT / "artifacts/checkpoints/astroresnet/predictions.npz",
     }
     curves: dict[str, Any] = {}
