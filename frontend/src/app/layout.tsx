@@ -1,16 +1,28 @@
 import type { Metadata } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "HollowSpace v2 — Exoplanet Transit Discovery & ML Vetting Workbench",
-  description:
-    "Mission-agnostic 1D CNN exoplanet transit discovery workbench for NASA Kepler, TESS, and custom light curves with blind BLS/TLS search, 1D Grad-CAM, and pixel diagnostics.",
+  title: "HollowSpace — Transit Detection & Vetting",
+  description: "Transit detection & vetting for Kepler and TESS light curves.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
-      <body className="starfield-bg antialiased selection:bg-sky-500/30 selection:text-sky-200">
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
+      <body className="bg-[#0B0D10] font-sans text-[#E6EAF0] antialiased selection:bg-[#38BDF8]/25 selection:text-[#E6EAF0]">
         {children}
       </body>
     </html>
