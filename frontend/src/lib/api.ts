@@ -429,7 +429,8 @@ export async function refoldStar(
   cacheKey: string,
   period: number,
   t0: number,
-  durationHours: number
+  durationHours: number,
+  optimizeT0 = false
 ): Promise<AnalysisBundle> {
   const res = await fetch(`${API_BASE}/api/v1/analyze/fold`, {
     method: "POST",
@@ -439,6 +440,7 @@ export async function refoldStar(
       period,
       t0,
       duration_hours: durationHours,
+      optimize_t0: optimizeT0,
     }),
   });
   if (!res.ok) {
