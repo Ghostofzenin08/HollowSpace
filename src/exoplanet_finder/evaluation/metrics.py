@@ -31,6 +31,17 @@ def recall_at_precision(
     return float(np.max(valid)) if len(valid) else 0.0
 
 
+def precision_at_k(y_true: np.ndarray, y_prob: np.ndarray, k: int) -> float:
+    """Compute Precision@k among top-k highest-scored candidates (ExoMiner++ ranking metric)."""
+    y = np.asarray(y_true, dtype=np.int64)
+    p = np.asarray(y_prob, dtype=np.float64)
+    if len(y) == 0 or k <= 0:
+        return 0.0
+    k_eff = min(int(k), len(y))
+    top_idx = np.argsort(-p)[:k_eff]
+    return float(np.mean(y[top_idx]))
+
+
 def expected_calibration_error(
     y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 10
 ) -> float:
@@ -73,6 +84,8 @@ def compute_classification_metrics(
         "f1": float(f1_score(y, y_pred, zero_division=0)),
         "recall_at_90_prec": recall_at_precision(y, p, min_precision=0.90),
         "recall_at_95_prec": recall_at_precision(y, p, min_precision=0.95),
+        "precision_at_10": precision_at_k(y, p, 10),
+        "precision_at_100": precision_at_k(y, p, 100),
         "brier_score": float(brier_score_loss(y, np.clip(p, 0.0, 1.0))),
         "ece": expected_calibration_error(y, p, n_bins=10),
         "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
