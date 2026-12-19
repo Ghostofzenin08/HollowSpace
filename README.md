@@ -50,7 +50,7 @@ Core modules:
 
 - **Data & preprocessing:** `src/exoplanet_finder/data/mission_loader.py`, `preprocessing.py`, `diagnostics.py`, `splits.py`
 - **Blind transit search:** `src/exoplanet_finder/search/blind_search.py`
-- **Models & ONNX inference:** `src/exoplanet_finder/models/astroresnet.py`, `astroresnet_v2.py`, `src/exoplanet_finder/inference/onnx_ensemble.py`
+- **Models & ONNX inference:** `src/exoplanet_finder/models/astroresnet.py`, `src/exoplanet_finder/models/astronet.py`, `src/exoplanet_finder/inference/onnx_ensemble.py`
 - **Diagnostics & reporting:** `src/exoplanet_finder/evaluation/pixel_diagnostics.py`, `report_pdf.py`, `gradcam.py`
 - **API & UI:** `backend/main.py`, `frontend/src/app/page.tsx`, `frontend/public/presets/*.json`
 
@@ -89,10 +89,9 @@ Out-of-sample rediscovery checks (`artifacts/rediscovery/rediscovery_results.jso
 
 ### Honest Limitations
 
-1. **Small evaluation cohort (`n = 32` test TCEs):** Because the held-out test set has only 32 TCEs (21 host stars), bootstrap confidence intervals are wide. Paired bootstrap testing confirms `astroresnet_1d` significantly outperforms `lightgbm_physics` (`p = 0.034`) and `astronet_1d` (`p = 0.002`, whose 10.55M parameters collapse on 155 training TCEs), but its `+0.017` PR-AUC gain over the linear `logistic_regression_views` baseline is **not statistically significant** (`95% CI [-0.014, +0.083], p = 0.622`). Scaling training to the full 15,737-TCE DR24 catalog (via `notebooks/03_train_kepler_tess_v2.ipynb`) is required to establish definitive neural gains.
+1. **Small evaluation cohort (`n = 32` test TCEs):** Because the held-out test set has only 32 TCEs (21 host stars), bootstrap confidence intervals are wide. Paired bootstrap testing confirms `astroresnet_1d` significantly outperforms `lightgbm_physics` (`p = 0.034`) and `astronet_1d` (`p = 0.002`, whose 10.55M parameters collapse on 155 training TCEs), but its `+0.017` PR-AUC gain over the linear `logistic_regression_views` baseline is **not statistically significant** (`95% CI [-0.014, +0.083], p = 0.622`). Scaling training to the full 15,737-TCE DR24 catalog (via `scripts/modal_dr24.py`) is required to establish definitive neural gains.
 2. **Kepler-only training weights (zero-shot on TESS and custom uploads):** The deployed ONNX weights were trained strictly on Kepler long-cadence (~29.4 min) views. TESS 2-minute SPOC light curves and custom `.csv` / `.fits` light curves are scored zero-shot without TESS-specific retraining or noise-profile calibration.
 3. **Ensemble variance & false-positive edge cases:** On lower-SNR or grazing systems, member disagreement can be substantial (e.g., `±0.24–0.30`), and some eclipsing binaries without deep secondary eclipses (like `KIC 11409698_01`) still score above `0.5`. Model scores should be interpreted alongside the 6-check physics scorecard and TPF pixel difference diagnostic.
-4. **Production model vs. `AstroResNet-v2`:** The multi-modal `AstroResNet-v2` architecture (which ingests flux trend, unfolded transit stack, local periodogram, and centroid motion directly into the network) is implemented in `src/exoplanet_finder/models/astroresnet_v2.py`, while the shipped ONNX checkpoints serve the 5-view `astroresnet_1d` model.
 
 ---
 
