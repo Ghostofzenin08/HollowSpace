@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import h5py
-import lightkurve as lk
 import numpy as np
 import pandas as pd
 import requests
@@ -121,6 +120,8 @@ def fetch_kepler_light_curve(
                         kepid,
                         exc,
                     )
+
+    import lightkurve as lk
 
     with _LIGHTKURVE_LOCK:
         target = f"KIC {int(kepid)}"
