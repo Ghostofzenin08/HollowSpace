@@ -153,51 +153,174 @@ export interface UnkCandidateItem {
   snr: number;
 }
 
-export async function fetchHealth(): Promise<HealthStatus> {
-  const res = await fetch(`${API_BASE}/api/v1/health`);
-  if (!res.ok) throw new Error(`API unavailable (${res.status})`);
-  return res.json();
+export const DEFAULT_PRESETS: PresetTarget[] = [
+  {
+    id: "kepler_90i",
+    name: "Kepler-90i (8th Planet Discovery)",
+    target: "KIC 11442793",
+    mission: "kepler",
+    mode: "manual",
+    period: 14.44912,
+    t0: 2.2,
+    duration_hours: 2.70408,
+    badge: "Planet (Held-Out)",
+    description: "Low-SNR (8.7) super-Earth discovered by Google Brain's AstroNet.",
+  },
+  {
+    id: "kepler_10b",
+    name: "Kepler-10b (Blind Search Ready)",
+    target: "KIC 11904151",
+    mission: "kepler",
+    mode: "blind",
+    period: 0.837495,
+    t0: 131.574858,
+    duration_hours: 1.811,
+    badge: "Rocky Planet",
+    description: "First confirmed rocky exoplanet; test zero-ephemeris blind search!",
+  },
+  {
+    id: "eb_2973509",
+    name: "Eccentric Eclipsing Binary (KIC 2973509)",
+    target: "KIC 2973509",
+    mission: "kepler",
+    mode: "manual",
+    period: 6.62761,
+    t0: 132.547,
+    duration_hours: 6.13,
+    badge: "Eclipsing Binary",
+    description: "Held-out AFP with dramatic eccentric secondary eclipse at phase +0.43.",
+  },
+  {
+    id: "toi_700",
+    name: "TESS TOI-700 (Habitable-Zone Multi-Planet)",
+    target: "TIC 150428135",
+    mission: "tess",
+    mode: "blind",
+    period: 16.0511,
+    t0: 1325.32,
+    duration_hours: 3.4,
+    badge: "Active TESS",
+    description: "Live NASA TESS 2-min SPOC photometry of an M-dwarf multi-planet system.",
+  },
+];
+
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  errorLabel: string,
+  opts?: { signal?: AbortSignal; retries?: number; timeoutMs?: number }
+): Promise<T> {
+  const retries = opts?.retries ?? 2;
+  const timeoutMs = opts?.timeoutMs ?? 20000;
+  let lastErr: Error | null = null;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const parentSignal = opts?.signal;
+    const onParentAbort = () => controller.abort();
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        clearTimeout(timer);
+        throw new DOMException("Aborted", "AbortError");
+      }
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      const httpErr = new Error(`${errorLabel} (${res.status})`);
+      if (!RETRYABLE_STATUSES.has(res.status)) {
+        (httpErr as any).noRetry = true;
+      }
+      throw httpErr;
+    } catch (err: any) {
+      if (parentSignal?.aborted || err?.noRetry) {
+        throw err;
+      }
+      lastErr = err instanceof Error ? err : new Error(errorLabel);
+      if (attempt >= retries) {
+        throw lastErr;
+      }
+    } finally {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener("abort", onParentAbort);
+    }
+
+    const delayMs = 900 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  throw lastErr ?? new Error(errorLabel);
 }
 
-export async function fetchPresets(): Promise<PresetTarget[]> {
-  const res = await fetch(`${API_BASE}/api/v1/presets`);
-  if (!res.ok) throw new Error("Failed to load presets");
-  const data = await res.json();
+export async function fetchHealth(signal?: AbortSignal): Promise<HealthStatus> {
+  return fetchJsonWithRetry<HealthStatus>(`${API_BASE}/api/v1/health`, "API unavailable", {
+    signal,
+    retries: 2,
+    timeoutMs: 12000,
+  });
+}
+
+export async function fetchPresets(signal?: AbortSignal): Promise<PresetTarget[]> {
+  const data = await fetchJsonWithRetry<{ presets: PresetTarget[] }>(
+    `${API_BASE}/api/v1/presets`,
+    "Failed to load presets",
+    { signal, retries: 2, timeoutMs: 12000 }
+  );
   return data.presets;
 }
 
-export async function fetchTestCatalog(avClass?: string): Promise<TestCatalogItem[]> {
+export async function fetchTestCatalog(
+  avClass?: string,
+  signal?: AbortSignal
+): Promise<TestCatalogItem[]> {
   const q = avClass && avClass !== "ALL" ? `?av_class=${avClass}&limit=100` : "?limit=100";
-  const res = await fetch(`${API_BASE}/api/v1/catalog/test${q}`);
-  if (!res.ok) throw new Error("Failed to load test catalog");
-  const data = await res.json();
+  const data = await fetchJsonWithRetry<{ items: TestCatalogItem[] }>(
+    `${API_BASE}/api/v1/catalog/test${q}`,
+    "Failed to load test catalog",
+    { signal, retries: 2, timeoutMs: 20000 }
+  );
   return data.items;
 }
 
-export async function inspectTestTce(h5Idx: number): Promise<AnalysisBundle> {
-  const res = await fetch(`${API_BASE}/api/v1/catalog/test/${h5Idx}`);
-  if (!res.ok) throw new Error("Failed to inspect test TCE");
-  return res.json();
+export async function inspectTestTce(h5Idx: number, signal?: AbortSignal): Promise<AnalysisBundle> {
+  return fetchJsonWithRetry<AnalysisBundle>(
+    `${API_BASE}/api/v1/catalog/test/${h5Idx}`,
+    "Failed to inspect test TCE",
+    { signal, retries: 2, timeoutMs: 25000 }
+  );
 }
 
 export async function fetchUnkLeaderboard(
   minSnr = 12,
-  maxPeriod = 35
+  maxPeriod = 35,
+  signal?: AbortSignal
 ): Promise<{ total_unk_catalog: number; filtered_count: number; items: UnkCandidateItem[] }> {
-  const res = await fetch(
-    `${API_BASE}/api/v1/catalog/unk-leaderboard?min_snr=${minSnr}&max_period=${maxPeriod}&limit=50`
+  return fetchJsonWithRetry<{
+    total_unk_catalog: number;
+    filtered_count: number;
+    items: UnkCandidateItem[];
+  }>(
+    `${API_BASE}/api/v1/catalog/unk-leaderboard?min_snr=${minSnr}&max_period=${maxPeriod}&limit=50`,
+    "Failed to load DR24 UNK leaderboard",
+    { signal, retries: 2, timeoutMs: 20000 }
   );
-  if (!res.ok) throw new Error("Failed to load DR24 UNK leaderboard");
-  return res.json();
 }
 
-export async function fetchBenchmarks(): Promise<{
+export async function fetchBenchmarks(signal?: AbortSignal): Promise<{
   report: Record<string, any>;
   curves: Record<string, any>;
 }> {
-  const res = await fetch(`${API_BASE}/api/v1/benchmarks`);
-  if (!res.ok) throw new Error("Failed to load benchmarks");
-  return res.json();
+  return fetchJsonWithRetry<{ report: Record<string, any>; curves: Record<string, any> }>(
+    `${API_BASE}/api/v1/benchmarks`,
+    "Failed to load benchmarks",
+    { signal, retries: 2, timeoutMs: 20000 }
+  );
 }
 
 export async function analyzeStarStream(
@@ -211,12 +334,14 @@ export async function analyzeStarStream(
     duration_hours?: number;
     max_segments?: number;
   },
-  onProgress: (step: { step: string; pct: number; message: string }) => void
+  onProgress: (step: { step: string; pct: number; message: string }) => void,
+  signal?: AbortSignal
 ): Promise<AnalysisBundle> {
   const res = await fetch(`${API_BASE}/api/v1/analyze/star/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   if (!res.ok || !res.body) {
     throw new Error(`Stream request failed (${res.status})`);
