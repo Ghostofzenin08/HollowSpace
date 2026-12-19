@@ -22,6 +22,7 @@ class OnnxExoplanetEnsemble:
             raise FileNotFoundError(f"ONNX metadata not found at {meta_path}")
         self.meta: dict[str, Any] = json.loads(meta_path.read_text(encoding="utf-8"))
         self.temperature = float(self.meta.get("temperature", 1.0))
+        self.bias = float(self.meta.get("calibration_bias", 0.0))
         self.use_multiview = bool(self.meta.get("use_multiview", True))
 
         opts = ort.SessionOptions()
@@ -41,7 +42,8 @@ class OnnxExoplanetEnsemble:
         ]
 
     def _calibrate(self, logits: np.ndarray) -> np.ndarray:
-        return expit(np.asarray(logits, dtype=np.float64) / max(self.temperature, 1e-4)).astype(np.float32)
+        z = np.asarray(logits, dtype=np.float64) + self.bias
+        return expit(z / max(self.temperature, 1e-4)).astype(np.float32)
 
     def predict_views(
         self,
