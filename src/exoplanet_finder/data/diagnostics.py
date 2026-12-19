@@ -37,6 +37,7 @@ def extract_diagnostic_channels(
     duration_hours: float,
     centroid_x: np.ndarray | None = None,
     centroid_y: np.ndarray | None = None,
+    centroid_time: np.ndarray | None = None,
     max_unfolded: int = 10,
     unfolded_bins: int = 61,
     trend_bins: int = 301,
@@ -94,15 +95,16 @@ def extract_diagnostic_channels(
 
     # 4. Phase-Folded Centroid Offset [2, 201] (dx, dy)
     centroid_view = np.zeros((2, local_bins), dtype=np.float32)
+    c_time = centroid_time if centroid_time is not None else time
     has_centroids = (
         centroid_x is not None
         and centroid_y is not None
-        and len(centroid_x) == len(time)
-        and len(centroid_y) == len(time)
+        and len(centroid_x) == len(c_time)
+        and len(centroid_y) == len(c_time)
     )
     if has_centroids and centroid_x is not None and centroid_y is not None:
         for ch_idx, c_arr in enumerate([centroid_x, centroid_y]):
-            ft, fc = phase_fold_and_sort(time, c_arr, period=period, t0=t0)
+            ft, fc = phase_fold_and_sort(c_time, c_arr, period=period, t0=t0)
             binned_c = bin_and_aggregate(
                 ft, fc, x_min=local_min, x_max=local_max, num_bins=local_bins, bin_width=local_bw
             )
@@ -123,14 +125,22 @@ def extract_diagnostic_channels(
 def build_traffic_light_scorecard(
     views: LightCurveViews,
     diag: DiagnosticChannels | None = None,
+    period: float | None = None,
+    duration_hours: float | None = None,
 ) -> list[dict[str, Any]]:
     """Compute human-interpretable astrophysical vetting checks (pass / warn / fail / na)."""
+    dur_phase = (
+        (float(duration_hours) / 24.0) / float(period)
+        if period and duration_hours and period > 0 and duration_hours > 0
+        else None
+    )
     feats = extract_single_view_features(
         views.global_view,
         views.local_view,
         views.odd_view,
         views.even_view,
         views.secondary_view,
+        transit_duration_phase=dur_phase,
     )
     checks: list[dict[str, Any]] = []
 
@@ -170,22 +180,37 @@ def build_traffic_light_scorecard(
         }
     )
 
-    # 3. Secondary Eclipse Check (Global + Phase 0.5)
-    sec_snr = max(feats.get("secondary_view_snr", 0.0), feats.get("global_sec_snr", 0.0))
-    sec_depth = max(feats.get("secondary_view_depth", 0.0), feats.get("global_sec_depth", 0.0))
-    if sec_depth < 0.28 and sec_snr < 3.5:
-        st_sec, note_sec = "pass", "No significant secondary stellar occultation detected."
-    elif sec_depth < 0.45:
-        st_sec, note_sec = "warn", "Mild out-of-transit dip detected; inspect eccentric phases."
+    # 3. Secondary Eclipse Check (Phase 0.5 + Boxcar Out-of-Transit Eccentric Scan)
+    v_depth = feats.get("secondary_view_depth", 0.0)
+    v_snr = feats.get("secondary_view_snr", 0.0)
+    b_depth = feats.get("global_oot_boxcar_depth", 0.0)
+    b_snr = feats.get("global_oot_boxcar_snr", 0.0)
+    peak_phase = feats.get("global_oot_peak_phase", 0.5)
+
+    if b_snr >= v_snr and b_depth >= 0.20:
+        sec_depth, sec_snr, sec_phase = b_depth, b_snr, peak_phase
     else:
-        st_sec, note_sec = "fail", "Strong secondary eclipse detected — eclipsing binary indicator."
+        sec_depth, sec_snr, sec_phase = v_depth, v_snr, 0.5
+
+    if sec_depth >= 0.35 and sec_snr >= 3.5:
+        st_sec = "fail"
+        note_sec = (
+            f"Strong secondary eclipse detected near φ={sec_phase:.3f} — eclipsing binary indicator."
+        )
+    elif sec_depth >= 0.22 and sec_snr >= 3.0:
+        st_sec = "warn"
+        note_sec = f"Mild out-of-transit dip near φ={sec_phase:.3f}; inspect secondary zoom."
+    else:
+        st_sec = "pass"
+        note_sec = "No significant secondary stellar occultation detected."
     checks.append(
         {
             "id": "secondary_eclipse",
             "label": "Secondary Eclipse Clear",
             "status": st_sec,
-            "value": f"Depth {sec_depth:.2f} (SNR {sec_snr:.1f})",
+            "value": f"Depth {sec_depth:.2f} @ φ={sec_phase:.2f} (SNR {sec_snr:.1f})",
             "detail": note_sec,
+            "meta": {"peak_phase": round(float(sec_phase), 4), "depth": round(float(sec_depth), 4), "snr": round(float(sec_snr), 2)},
         }
     )
 
@@ -258,24 +283,33 @@ def build_traffic_light_scorecard(
             }
         )
 
-    # 6. Periodogram Alias Check
+    # 6. Periodogram Alias Check (inspects both 0.5x and 2x harmonics across [0.45*P, 2.15*P])
     if diag is not None and float(np.max(diag.periodogram_view)) > 0.0:
-        # Period grid spans [0.45*P, 2.15*P]; 1.0*P sits near index ~32% of 256
         n_pg = len(diag.periodogram_view)
+        idx_half = int(round((0.5 - 0.45) / (2.15 - 0.45) * (n_pg - 1)))
         idx_1x = int(round((1.0 - 0.45) / (2.15 - 0.45) * (n_pg - 1)))
         idx_2x = int(round((2.0 - 0.45) / (2.15 - 0.45) * (n_pg - 1)))
+        p_half = float(np.max(diag.periodogram_view[max(0, idx_half - 6) : min(n_pg, idx_half + 7)]))
         p1 = float(np.max(diag.periodogram_view[max(0, idx_1x - 8) : min(n_pg, idx_1x + 9)]))
         p2 = float(np.max(diag.periodogram_view[max(0, idx_2x - 8) : min(n_pg, idx_2x + 9)]))
-        if p1 >= 0.85 * p2:
-            st_p, note_p = "pass", "Primary orbital period dominates over 2× harmonic alias."
+        if p_half > p1 / 0.85 and p_half >= p2:
+            st_p = "warn"
+            note_p = "0.5× period harmonic stronger than 1× — possible double-period alias (test ÷2)."
+            val_p = f"1×/0.5× ratio {p1 / max(p_half, 1e-4):.2f}"
+        elif p2 > p1 / 0.85:
+            st_p = "warn"
+            note_p = "2× period harmonic stronger than 1× — verify true orbital period (test ×2)."
+            val_p = f"1×/2× ratio {p1 / max(p2, 1e-4):.2f}"
         else:
-            st_p, note_p = "warn", "2× period harmonic stronger than 1× — verify true orbital period."
+            st_p = "pass"
+            note_p = "Primary orbital period dominates over 0.5× and 2× harmonic aliases."
+            val_p = f"1×/max_alias {p1 / max(p_half, p2, 1e-4):.2f}"
         checks.append(
             {
                 "id": "period_alias",
                 "label": "Periodogram Harmonic Check",
                 "status": st_p,
-                "value": f"1×/2× ratio {p1 / max(p2, 1e-4):.2f}",
+                "value": val_p,
                 "detail": note_p,
             }
         )
