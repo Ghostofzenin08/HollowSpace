@@ -1,4 +1,4 @@
-"""Unit tests for MVP 6: AstroResNetV2 multi-modal network, Precision@k, diagnostics, and ONNX parity."""
+"""Unit tests for AstroResNet1D (2-view vs 5-view), Precision@k, diagnostics, and ONNX parity."""
 
 from __future__ import annotations
 
@@ -15,36 +15,25 @@ from exoplanet_finder.data.preprocessing import generate_views
 from exoplanet_finder.evaluation.metrics import precision_at_k
 from exoplanet_finder.inference.onnx_ensemble import OnnxExoplanetEnsemble
 from exoplanet_finder.inference.onnx_export import export_ensemble_to_onnx
-from exoplanet_finder.models.astroresnet_v2 import AstroResNetV2
+from exoplanet_finder.models.astroresnet import AstroResNet1D
 
 
-def test_astroresnet_v2_multimodal_and_modality_dropout() -> None:
-    model = AstroResNetV2(modality_dropout_p=0.25)
-    n_params = sum(p.numel() for p in model.parameters())
-    assert 500_000 < n_params < 2_000_000
-
+def test_astroresnet1d_2view_and_5view_variants() -> None:
     g = torch.randn(2, 1, 2001)
-    loc = torch.randn(2, 3, 201)
+    loc_2 = torch.randn(2, 1, 201)
+    loc_5 = torch.randn(2, 3, 201)
     sec = torch.randn(2, 1, 201)
-    tr = torch.randn(2, 1, 301)
-    unf = torch.randn(2, 1, 10, 61)
-    pg = torch.randn(2, 1, 256)
-    cen = torch.randn(2, 2, 201)
 
-    model.train()
-    logits = model(g, loc, sec, tr, unf, pg, cen)
-    assert logits.shape == (2,)
-    logits.sum().backward()
+    model_2v = AstroResNet1D(use_multiview=False)
+    out_2v = model_2v(g, loc_2)
+    assert out_2v.shape == (2,)
+    out_2v.sum().backward()
 
-    # Verify graceful degradation when optional modalities are absent (flux-only CSV)
-    model.eval()
-    logits_flux_only = model(g[:1], loc[:1])
-    assert logits_flux_only.shape == (1,)
-    assert torch.isfinite(logits_flux_only).all()
-
-    attrib = model.compute_branch_attributions(g[:1], loc[:1], sec[:1], tr[:1], unf[:1], pg[:1], cen[:1])
-    assert len(attrib) == 7
-    assert abs(sum(attrib.values()) - 1.0) < 0.02
+    model_5v = AstroResNet1D(use_multiview=True)
+    out_5v = model_5v(g, loc_5, sec)
+    assert out_5v.shape == (2,)
+    out_5v.sum().backward()
+    assert sum(p.numel() for p in model_5v.parameters()) > sum(p.numel() for p in model_2v.parameters())
 
 
 def test_diagnostics_and_traffic_light_scorecard() -> None:
