@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Compass, Database, Play } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Compass, Database, Play, RefreshCw } from "lucide-react";
 import {
   fetchTestCatalog,
   fetchUnkLeaderboard,
@@ -26,13 +26,16 @@ export default function ExplorePanel({
   const [unkItems, setUnkItems] = useState<UnkCandidateItem[]>([]);
   const [unkTotal, setUnkTotal] = useState<number>(4630);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [loadingIdx, setLoadingIdx] = useState<number | null>(null);
 
-  useEffect(() => {
+  const loadCurrentTab = useCallback(() => {
     setLoading(true);
+    setError(null);
     if (subTab === "test") {
       fetchTestCatalog(clsFilter)
         .then(setTestItems)
+        .catch((err) => setError(err?.message || "Failed to load held-out test catalog."))
         .finally(() => setLoading(false));
     } else {
       fetchUnkLeaderboard(12, 35)
@@ -40,15 +43,23 @@ export default function ExplorePanel({
           setUnkItems(res.items);
           setUnkTotal(res.total_unk_catalog);
         })
+        .catch((err) => setError(err?.message || "Failed to load unlabeled DR24 UNK catalog."))
         .finally(() => setLoading(false));
     }
   }, [subTab, clsFilter]);
 
+  useEffect(() => {
+    loadCurrentTab();
+  }, [loadCurrentTab]);
+
   const handleInspect = async (idx: number) => {
     setLoadingIdx(idx);
+    setError(null);
     try {
       const b = await inspectTestTce(idx);
       onSelectTestBundle(b);
+    } catch (err: any) {
+      setError(err?.message || "Failed to inspect selected TCE.");
     } finally {
       setLoadingIdx(null);
     }
@@ -57,7 +68,7 @@ export default function ExplorePanel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setSubTab("test")}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
@@ -101,6 +112,21 @@ export default function ExplorePanel({
         )}
       </div>
 
+      {error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">
+          <span>
+            {error} (Render free-tier instances can take ~30s to wake from sleep.)
+          </span>
+          <button
+            onClick={loadCurrentTab}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/25 px-3 py-1.5 font-semibold text-white hover:bg-rose-500/40"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#0d1424]/85">
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-400">Loading NASA DR24 catalog...</div>
@@ -118,38 +144,48 @@ export default function ExplorePanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-mono">
-              {testItems.map((row) => (
-                <tr key={row.tce_id} className="transition hover:bg-slate-800/35">
-                  <td className="px-4 py-2.5 text-slate-200">{row.tce_id}</td>
-                  <td className="px-4 py-2.5 text-sky-300">KIC {row.kepid}</td>
-                  <td className="px-4 py-2.5">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        row.av_training_set === "PC"
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : row.av_training_set === "AFP"
-                            ? "bg-rose-500/20 text-rose-300"
-                            : "bg-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {row.av_training_set}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 text-slate-300">{row.period?.toFixed(3) ?? "—"}</td>
-                  <td className="px-4 py-2.5 text-slate-300">{row.duration_hours?.toFixed(2) ?? "—"}</td>
-                  <td className="px-4 py-2.5 text-slate-300">{row.snr?.toFixed(1) ?? "—"}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button
-                      onClick={() => handleInspect(row.h5_idx)}
-                      disabled={loadingIdx === row.h5_idx}
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 font-sans text-xs font-semibold text-sky-300 hover:bg-sky-500/30"
-                    >
-                      <Play className="h-3 w-3" />
-                      {loadingIdx === row.h5_idx ? "Scoring..." : "Inspect"}
-                    </button>
+              {testItems.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center font-sans text-slate-400">
+                    No held-out test TCEs loaded yet. Click Retry above if the API was waking up.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                testItems.map((row) => (
+                  <tr key={row.tce_id} className="transition hover:bg-slate-800/35">
+                    <td className="px-4 py-2.5 text-slate-200">{row.tce_id}</td>
+                    <td className="px-4 py-2.5 text-sky-300">KIC {row.kepid}</td>
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          row.av_training_set === "PC"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : row.av_training_set === "AFP"
+                              ? "bg-rose-500/20 text-rose-300"
+                              : "bg-slate-700 text-slate-300"
+                        }`}
+                      >
+                        {row.av_training_set}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-300">{row.period?.toFixed(3) ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-slate-300">
+                      {row.duration_hours?.toFixed(2) ?? "—"}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-300">{row.snr?.toFixed(1) ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        onClick={() => handleInspect(row.h5_idx)}
+                        disabled={loadingIdx === row.h5_idx}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 font-sans text-xs font-semibold text-sky-300 hover:bg-sky-500/30"
+                      >
+                        <Play className="h-3 w-3" />
+                        {loadingIdx === row.h5_idx ? "Scoring..." : "Inspect"}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         ) : (
@@ -166,25 +202,33 @@ export default function ExplorePanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-mono">
-              {unkItems.map((row) => (
-                <tr key={row.tce_id} className="transition hover:bg-slate-800/35">
-                  <td className="px-4 py-2.5 text-slate-200">{row.tce_id}</td>
-                  <td className="px-4 py-2.5 text-purple-300">KIC {row.kepid}</td>
-                  <td className="px-4 py-2.5 text-slate-300">{row.period.toFixed(4)}</td>
-                  <td className="px-4 py-2.5 text-slate-300">{row.duration_hours.toFixed(2)}</td>
-                  <td className="px-4 py-2.5 text-slate-300">{row.depth_ppm.toFixed(0)}</td>
-                  <td className="px-4 py-2.5 text-emerald-300">{row.snr.toFixed(1)}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button
-                      onClick={() => onLiveVetUnk(row)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-purple-500/20 px-2.5 py-1 font-sans text-xs font-semibold text-purple-200 hover:bg-purple-500/35"
-                    >
-                      <Play className="h-3 w-3" />
-                      Vet Live
-                    </button>
+              {unkItems.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center font-sans text-slate-400">
+                    No unlabeled UNK candidates loaded yet. Click Retry above if the API was waking up.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                unkItems.map((row) => (
+                  <tr key={row.tce_id} className="transition hover:bg-slate-800/35">
+                    <td className="px-4 py-2.5 text-slate-200">{row.tce_id}</td>
+                    <td className="px-4 py-2.5 text-purple-300">KIC {row.kepid}</td>
+                    <td className="px-4 py-2.5 text-slate-300">{row.period.toFixed(4)}</td>
+                    <td className="px-4 py-2.5 text-slate-300">{row.duration_hours.toFixed(2)}</td>
+                    <td className="px-4 py-2.5 text-slate-300">{row.depth_ppm.toFixed(0)}</td>
+                    <td className="px-4 py-2.5 text-emerald-300">{row.snr.toFixed(1)}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        onClick={() => onLiveVetUnk(row)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-purple-500/20 px-2.5 py-1 font-sans text-xs font-semibold text-purple-200 hover:bg-purple-500/35"
+                      >
+                        <Play className="h-3 w-3" />
+                        Vet Live
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         )}
