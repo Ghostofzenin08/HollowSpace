@@ -81,8 +81,8 @@ export interface AnalysisBundle {
     powers: number[];
   };
   timeline?: {
-    raw_time: number[];
-    raw_flux: number[];
+    raw_time?: number[];
+    raw_flux?: number[];
     detrended_time: number[];
     detrended_flux: number[];
   };
@@ -259,11 +259,41 @@ async function fetchJsonWithRetry<T>(
   throw lastErr ?? new Error(errorLabel);
 }
 
+const STATIC_PRESET_IDS = new Set(["kepler_90i", "kepler_10b", "eb_2973509", "toi_700"]);
+const staticPresetCache = new Map<string, AnalysisBundle>();
+
+export function hasStaticPreset(presetId: string): boolean {
+  return STATIC_PRESET_IDS.has(presetId);
+}
+
+export function seedStaticPresetCache(presetId: string, bundle: AnalysisBundle): void {
+  staticPresetCache.set(presetId, bundle);
+}
+
+export async function fetchStaticPresetBundle(
+  presetId: string,
+  signal?: AbortSignal
+): Promise<AnalysisBundle | null> {
+  if (!STATIC_PRESET_IDS.has(presetId)) return null;
+  const cached = staticPresetCache.get(presetId);
+  if (cached) return cached;
+  try {
+    const res = await fetch(`/presets/${presetId}.json`, { signal });
+    if (!res.ok) return null;
+    const bundle = (await res.json()) as AnalysisBundle;
+    staticPresetCache.set(presetId, bundle);
+    return bundle;
+  } catch (err: any) {
+    if (err?.name === "AbortError") throw err;
+    return null;
+  }
+}
+
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthStatus> {
   return fetchJsonWithRetry<HealthStatus>(`${API_BASE}/api/v1/health`, "API unavailable", {
     signal,
-    retries: 2,
-    timeoutMs: 12000,
+    retries: 4,
+    timeoutMs: 20000,
   });
 }
 
