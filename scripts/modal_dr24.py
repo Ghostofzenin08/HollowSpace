@@ -5,8 +5,10 @@ Usage:
      modal run scripts/modal_dr24.py --stage stream
   2. Run full 6-model ablation on GPU using persisted Volume arrays (no re-download):
      modal run scripts/modal_dr24.py --stage ablation
-  3. Or run both end-to-end:
+  3. Or run both end-to-end (requires Modal payment method for GPU):
      modal run scripts/modal_dr24.py --stage all
+  4. Or run full 6-model ablation on parallel Modal CPU containers (zero GPU required):
+     HOLLOWSPACE_MODAL_CPU_ONLY=1 modal run scripts/modal_dr24.py --stage ablation-cpu
 
 After completion, sync artifacts and the compact test-only HDF5 slice locally:
   modal volume get hollowspace-dr24 artifacts ./artifacts
@@ -396,6 +398,211 @@ else:
     run_full_ablation = None
 
 
+@app.function(
+    image=image,
+    volumes={"/vol": volume},
+    cpu=4,
+    memory=16384,
+    timeout=3600,
+)
+def run_baselines_cpu() -> dict[str, str]:
+    """Run Dummy, LogisticRegression, and LightGBM baselines using persisted Volume arrays."""
+    from exoplanet_finder.models.baselines import train_and_evaluate_baselines
+    from exoplanet_finder.utils import setup_logging
+
+    setup_logging()
+    volume.reload()
+    full_h5 = Path("/vol/dr24/multiview_dr24_full.h5")
+    phys_parquet = Path("/vol/dr24/physics_features_dr24.parquet")
+    base_dir = Path("/vol/artifacts/baselines")
+    train_and_evaluate_baselines(
+        h5_path=full_h5,
+        output_dir=base_dir,
+        split_col="split",
+        seed=42,
+        physics_parquet=phys_parquet if phys_parquet.exists() else None,
+    )
+    volume.commit()
+    return {"status": "ok", "output_dir": str(base_dir)}
+
+
+@app.function(
+    image=image,
+    volumes={"/vol": volume},
+    cpu=8,
+    memory=8192,
+    timeout=7200,
+    max_containers=8,
+)
+def train_member_cpu(
+    config_path: str,
+    checkpoint_dir: str,
+    member_idx: int,
+    epochs: int,
+    lr: float | None = None,
+    use_pos_weight: bool | None = None,
+    min_epochs: int | None = None,
+    warmup_epochs: int | None = None,
+    resume: bool = True,
+) -> dict[str, Any]:
+    """Train & evaluate a single ensemble member on an 8-vCPU Modal container."""
+    import time
+
+    import torch
+
+    from exoplanet_finder.training.train import train_and_eval_member
+    from exoplanet_finder.utils import setup_logging
+
+    os.environ["OMP_NUM_THREADS"] = "8"
+    os.environ["MKL_NUM_THREADS"] = "8"
+    torch.set_num_threads(8)
+    setup_logging()
+    volume.reload()
+
+    res = train_and_eval_member(
+        config_path=config_path,
+        h5_path=Path("/vol/dr24/multiview_dr24_full.h5"),
+        member_idx=member_idx,
+        split_col="split",
+        prefer_gpu=False,
+        resume=resume,
+        epochs_override=epochs,
+        checkpoint_dir_override=checkpoint_dir,
+        lr_override=lr,
+        use_pos_weight_override=use_pos_weight,
+        min_epochs_override=min_epochs,
+        warmup_epochs_override=warmup_epochs,
+    )
+    for attempt in range(4):
+        try:
+            volume.commit()
+            break
+        except Exception:
+            if attempt == 3:
+                raise
+            time.sleep(2.0 * (attempt + 1))
+    return res
+
+
+@app.function(
+    image=image,
+    volumes={"/vol": volume},
+    cpu=4,
+    memory=16384,
+    timeout=3600,
+)
+def finalize_ablation_cpu(
+    best_astronet: dict[str, Any],
+    sweep_log: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Aggregate parallel CPU members, fit validation temperature scaling, verify ONNX parity."""
+    import shutil
+
+    import numpy as np
+
+    from exoplanet_finder.evaluation.error_analysis import generate_comparison_report
+    from exoplanet_finder.inference.onnx_export import export_ensemble_to_onnx
+    from exoplanet_finder.training.train import finalize_ensemble_from_members
+    from exoplanet_finder.utils import setup_logging
+    from exoplanet_finder.visualization.plots import plot_pr_roc_calibration
+
+    setup_logging()
+    volume.reload()
+
+    full_h5 = Path("/vol/dr24/multiview_dr24_full.h5")
+    art_dir = Path("/vol/artifacts")
+    base_dir = art_dir / "baselines"
+    astronet_dir = art_dir / "checkpoints/astronet"
+    res2_dir = art_dir / "checkpoints/astroresnet_2view"
+    res5_dir = art_dir / "checkpoints/astroresnet"
+    eval_dir = art_dir / "evaluation"
+    onnx_dir = art_dir / "onnx/astroresnet"
+
+    # Clean temporary AstroNet probe checkpoints from Volume
+    for p in (art_dir / "checkpoints").glob("_astronet_probe_*"):
+        shutil.rmtree(p, ignore_errors=True)
+
+    finalize_ensemble_from_members(
+        config_path="/root/repo/configs/astronet_baseline.yaml",
+        h5_path=full_h5,
+        epochs_override=45,
+        ensemble_size_override=5,
+        checkpoint_dir_override=astronet_dir,
+        lr_override=best_astronet["lr"],
+        use_pos_weight_override=best_astronet["use_pos_weight"],
+        min_epochs_override=10,
+        warmup_epochs_override=2,
+    )
+    res2_meta = finalize_ensemble_from_members(
+        config_path="/root/repo/configs/astroresnet_2view.yaml",
+        h5_path=full_h5,
+        epochs_override=40,
+        ensemble_size_override=5,
+        checkpoint_dir_override=res2_dir,
+    )
+    res5_meta = finalize_ensemble_from_members(
+        config_path="/root/repo/configs/astroresnet_multiview.yaml",
+        h5_path=full_h5,
+        epochs_override=40,
+        ensemble_size_override=5,
+        checkpoint_dir_override=res5_dir,
+    )
+
+    pred_files = {
+        "dummy_stratified": base_dir / "dummy_stratified_preds.npz",
+        "logistic_regression_views": base_dir / "logistic_regression_views_preds.npz",
+        "lightgbm_physics": base_dir / "lightgbm_physics_preds.npz",
+        "astronet_1d": astronet_dir / "predictions.npz",
+        "astroresnet_1d_2view": res2_dir / "predictions.npz",
+        "astroresnet_1d": res5_dir / "predictions.npz",
+    }
+    report = generate_comparison_report(pred_files, eval_dir / "model_comparison.json", n_boot=1000)
+
+    curve_inputs: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for name, npz_path in pred_files.items():
+        if npz_path.exists():
+            arr = np.load(npz_path)
+            curve_inputs[name] = (arr["test_labels"], arr["test_probs"])
+    plot_pr_roc_calibration(curve_inputs, eval_dir / "model_comparison_curves.png")
+
+    winner_dir = res5_dir if res5_meta["val_pr_auc"] >= res2_meta["val_pr_auc"] else res2_dir
+    winner_name = "astroresnet_1d" if winner_dir == res5_dir else "astroresnet_1d_2view"
+    onnx_meta = export_ensemble_to_onnx(
+        checkpoint_dir=winner_dir,
+        output_dir=onnx_dir,
+        opset=17,
+        h5_path=full_h5,
+        parity_samples=512,
+    )
+
+    summary = {
+        "winning_model": winner_name,
+        "compute_mode": "modal_parallel_cpu",
+        "astronet_sweep": sweep_log,
+        "astronet_selected": best_astronet,
+        "dataset_summary": report["dataset_summary"],
+        "models": {
+            k: {
+                "pr_auc": v["test_metrics"]["pr_auc"],
+                "roc_auc": v["test_metrics"]["roc_auc"],
+                "f1_at_05": v["test_metrics"]["f1"],
+                "f1_val_tuned": v["test_metrics"].get("f1_val_tuned"),
+                "ece": v["test_metrics"]["ece"],
+                "brier_score": v["test_metrics"]["brier_score"],
+                "recall_at_90_prec": v["test_metrics"]["recall_at_90_prec"],
+                "precision_at_100": v["test_metrics"]["precision_at_100"],
+                "calibration_summary": v.get("calibration_summary"),
+            }
+            for k, v in report["models"].items()
+        },
+        "pairwise_tests": report["pairwise_tests"],
+        "onnx_export": onnx_meta,
+    }
+    (art_dir / "ablation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    volume.commit()
+    return summary
+
+
 @app.function(image=image, volumes={"/vol": volume}, timeout=120)
 def check_persisted_dataset() -> dict[str, Any]:
     """Check Modal Volume state and return sorted unique DR24 kepids (avoids local pandas dep)."""
@@ -451,6 +658,101 @@ def main(
             return
         print("\nLaunching GPU 6-model Option B ablation on Modal...")
         summary = run_full_ablation.remote()
+        print("\n=== FULL DR24 ABLATION SUMMARY ===")
+        print(json.dumps(summary, indent=2))
+        print(
+            "\nNext: pull artifacts locally with:\n"
+            f"  modal volume get {VOLUME_NAME} artifacts ./artifacts\n"
+            f"  modal volume get {VOLUME_NAME} dr24/multiview_dr24_test.h5 ./data/processed/multiview_dr24.h5"
+        )
+
+    if stage == "ablation-cpu":
+        if os.environ.get("HOLLOWSPACE_DRY_RUN") == "1":
+            return
+        print("\nLaunching parallel 8-vCPU 6-model Option B ablation on Modal (max_containers=10)...")
+        baselines_call = run_baselines_cpu.spawn()
+
+        sweep_candidates = [
+            {"lr": 1.0e-4, "use_pos_weight": False, "tag": "unweighted_lr1e-4"},
+            {"lr": 1.0e-4, "use_pos_weight": True, "tag": "posweight_lr1e-4"},
+            {"lr": 2.0e-4, "use_pos_weight": False, "tag": "unweighted_lr2e-4"},
+        ]
+        probe_calls = [
+            (
+                cand,
+                train_member_cpu.spawn(
+                    config_path="/root/repo/configs/astronet_baseline.yaml",
+                    checkpoint_dir=f"/vol/artifacts/checkpoints/_astronet_probe_{cand['tag']}",
+                    member_idx=0,
+                    epochs=25,
+                    lr=cand["lr"],
+                    use_pos_weight=cand["use_pos_weight"],
+                    min_epochs=8,
+                    warmup_epochs=2,
+                    resume=False,
+                ),
+            )
+            for cand in sweep_candidates
+        ]
+        resnet2_calls = [
+            train_member_cpu.spawn(
+                config_path="/root/repo/configs/astroresnet_2view.yaml",
+                checkpoint_dir="/vol/artifacts/checkpoints/astroresnet_2view",
+                member_idx=m_idx,
+                epochs=40,
+            )
+            for m_idx in range(5)
+        ]
+        resnet5_calls = [
+            train_member_cpu.spawn(
+                config_path="/root/repo/configs/astroresnet_multiview.yaml",
+                checkpoint_dir="/vol/artifacts/checkpoints/astroresnet",
+                member_idx=m_idx,
+                epochs=40,
+            )
+            for m_idx in range(5)
+        ]
+
+        sweep_log: list[dict[str, Any]] = []
+        best_cand = sweep_candidates[0]
+        best_score = -1.0
+        for cand, call in probe_calls:
+            res = call.get()
+            score = float(res["val_pr_auc"])
+            sweep_log.append({**cand, "val_pr_auc": score})
+            print(f"  [AstroNet sweep] {cand['tag']} -> Val PR-AUC = {score:.4f}")
+            if score > best_score:
+                best_score = score
+                best_cand = cand
+
+        print(f"  -> Selected AstroNet-1D config: {best_cand['tag']} (Val PR-AUC={best_score:.4f})")
+        astronet_calls = [
+            train_member_cpu.spawn(
+                config_path="/root/repo/configs/astronet_baseline.yaml",
+                checkpoint_dir="/vol/artifacts/checkpoints/astronet",
+                member_idx=m_idx,
+                epochs=45,
+                lr=best_cand["lr"],
+                use_pos_weight=best_cand["use_pos_weight"],
+                min_epochs=10,
+                warmup_epochs=2,
+            )
+            for m_idx in range(5)
+        ]
+
+        baselines_call.get()
+        print("  -> Baselines (Dummy, LogReg, LightGBM) complete.")
+        for idx, c in enumerate(resnet2_calls):
+            r = c.get()
+            print(f"  -> AstroResNet-1D (2-view) member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
+        for idx, c in enumerate(resnet5_calls):
+            r = c.get()
+            print(f"  -> AstroResNet-1D (5-view) member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
+        for idx, c in enumerate(astronet_calls):
+            r = c.get()
+            print(f"  -> AstroNet-1D member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
+
+        summary = finalize_ablation_cpu.remote(best_cand, sweep_log)
         print("\n=== FULL DR24 ABLATION SUMMARY ===")
         print(json.dumps(summary, indent=2))
         print(
