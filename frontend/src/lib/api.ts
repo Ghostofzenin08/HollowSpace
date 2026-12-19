@@ -227,30 +227,39 @@ export async function analyzeStarStream(
   let buffer = "";
   let finalResult: AnalysisBundle | null = null;
 
+  const processChunk = (chunk: string) => {
+    let eventType = "message";
+    let dataStr = "";
+    for (const line of chunk.split(/\r?\n/)) {
+      if (line.startsWith("event:")) eventType = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+    }
+    if (!dataStr) return;
+    const parsed = JSON.parse(dataStr);
+    if (eventType === "progress") {
+      onProgress(parsed);
+    } else if (eventType === "complete") {
+      finalResult = parsed as AnalysisBundle;
+    } else if (eventType === "error") {
+      throw new Error(parsed.detail || "Analysis failed");
+    }
+  };
+
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const chunks = buffer.split("\n\n");
+    if (value) {
+      buffer += decoder.decode(value, { stream: !done });
+    }
+    const chunks = buffer.split(/\r?\n\r?\n/);
     buffer = chunks.pop() || "";
-
     for (const chunk of chunks) {
-      let eventType = "message";
-      let dataStr = "";
-      for (const line of chunk.split("\n")) {
-        if (line.startsWith("event:")) eventType = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+      processChunk(chunk);
+    }
+    if (done) {
+      if (buffer.trim()) {
+        processChunk(buffer);
       }
-      if (!dataStr) continue;
-      const parsed = JSON.parse(dataStr);
-      if (eventType === "progress") {
-        onProgress(parsed);
-      } else if (eventType === "complete") {
-        finalResult = parsed as AnalysisBundle;
-      } else if (eventType === "error") {
-        throw new Error(parsed.detail || "Analysis failed");
-      }
+      break;
     }
   }
 
