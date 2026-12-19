@@ -141,27 +141,51 @@ def _run_bls_pass(
     flux: np.ndarray,
     min_period: float,
     max_period: float,
-    n_periods: int = 2500,
+    n_periods: int | None = None,
 ) -> tuple[TransitCandidate, np.ndarray, np.ndarray]:
-    """Run one Astropy BoxLeastSquares pass and extract top candidate."""
+    """Run one Astropy BoxLeastSquares pass with uniform frequency sampling and local zoom."""
     bls = BoxLeastSquares(time, flux)
-    # Log-spaced period grid gives high resolution at short orbital periods and fast coverage overall
-    periods = np.geomspace(min_period, max_period, num=n_periods)
+    baseline = float(time[-1] - time[0]) if len(time) > 1 else 10.0
+    if n_periods is None:
+        n_periods = int(np.clip(round(baseline * 20.0), 3500, 12000))
+    # Uniform frequency spacing (df = const) prevents skipping narrow short-period peaks on long baselines
+    freqs = np.linspace(1.0 / max_period, 1.0 / min_period, num=n_periods)
+    periods = 1.0 / freqs[::-1]
     max_dur = min(0.32, 0.35 * min_period)
     durations = np.linspace(0.035, max(0.05, max_dur), 7)
 
     result = bls.power(periods, durations, objective="snr")
     power = np.nan_to_num(np.asarray(result.power, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     best_i = int(np.argmax(power))
-
-    best_p = float(result.period[best_i])
-    best_t0 = float(result.transit_time[best_i])
-    best_dur_days = float(result.duration[best_i])
-    best_depth = max(0.0, float(result.depth[best_i]))
-    best_snr = float(power[best_i])
-
     med_pow = float(np.median(power))
     std_pow = float(np.std(power)) + 1e-8
+
+    coarse_p = float(result.period[best_i])
+    coarse_snr = float(power[best_i])
+
+    # Local zoom refinement around the top coarse peak for sub-minute ephemeris & duration lock
+    z_lo = max(0.25, coarse_p * 0.994)
+    z_hi = coarse_p * 1.006
+    z_periods = np.linspace(z_lo, z_hi, 250)
+    z_max_dur = min(0.32, 0.35 * coarse_p)
+    z_durations = np.linspace(0.03, max(0.05, z_max_dur), 9)
+    z_res = bls.power(z_periods, z_durations, objective="snr")
+    z_power = np.nan_to_num(np.asarray(z_res.power, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    z_i = int(np.argmax(z_power))
+
+    if float(z_power[z_i]) >= coarse_snr:
+        best_p = float(z_res.period[z_i])
+        best_t0 = float(z_res.transit_time[z_i])
+        best_dur_days = float(z_res.duration[z_i])
+        best_depth = max(0.0, float(z_res.depth[z_i]))
+        best_snr = float(z_power[z_i])
+    else:
+        best_p = coarse_p
+        best_t0 = float(result.transit_time[best_i])
+        best_dur_days = float(result.duration[best_i])
+        best_depth = max(0.0, float(result.depth[best_i]))
+        best_snr = coarse_snr
+
     sde = float((best_snr - med_pow) / std_pow)
 
     stats = bls.compute_stats(best_p, best_dur_days, best_t0)
@@ -246,11 +270,13 @@ def run_blind_transit_search(
     for rank in range(start_rank, max_planets + 1):
         if int(mask_keep.sum()) < 50:
             break
+        pass_periods = None if rank == 1 else int(np.clip(round(baseline * 16.0), 3500, 8000))
         cand, p_grid, w_grid = _run_bls_pass(
             t_search[mask_keep],
             f_search[mask_keep],
             min_period=lo_period,
             max_period=hi_period,
+            n_periods=pass_periods,
         )
         cand.rank = rank
         if rank == 1:
