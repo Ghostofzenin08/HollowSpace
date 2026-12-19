@@ -9,7 +9,10 @@ function resolveApiBase(): string {
   if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
     return cleaned;
   }
-  // Render `fromService.property: host` supplies bare hostname without scheme
+  // If Render supplied a bare service name without a domain, append .onrender.com
+  if (!cleaned.includes(".") && !cleaned.startsWith("localhost")) {
+    return `https://${cleaned}.onrender.com`;
+  }
   return `https://${cleaned}`;
 }
 
