@@ -47,22 +47,31 @@ export default function PlotlyChart({
     const el = containerRef.current;
     if (!el) return;
 
+    const bodyFont =
+      typeof window !== "undefined"
+        ? getComputedStyle(document.body).fontFamily || "ui-sans-serif, system-ui, sans-serif"
+        : "ui-sans-serif, system-ui, sans-serif";
+
     const mergedLayout = {
       paper_bgcolor: "rgba(0,0,0,0)",
-      plot_bgcolor: "rgba(9, 14, 28, 0.72)",
-      font: { color: "#cbd5e1", family: "ui-sans-serif, system-ui, sans-serif", size: 11 },
-      margin: { l: 50, r: 18, t: 36, b: 40 },
+      plot_bgcolor: "#0B0D10",
+      font: { color: "#9CA3AF", family: bodyFont, size: 11 },
+      margin: { l: 52, r: 16, t: 28, b: 40 },
       height,
       autosize: true,
       ...layout,
       xaxis: {
-        gridcolor: "rgba(148, 163, 184, 0.12)",
-        zerolinecolor: "rgba(148, 163, 184, 0.2)",
+        gridcolor: "#1B2028",
+        zerolinecolor: "#2A303C",
+        linecolor: "#222730",
+        tickfont: { size: 10, color: "#9CA3AF" },
         ...(layout.xaxis || {}),
       },
       yaxis: {
-        gridcolor: "rgba(148, 163, 184, 0.12)",
-        zerolinecolor: "rgba(148, 163, 184, 0.2)",
+        gridcolor: "#1B2028",
+        zerolinecolor: "#2A303C",
+        linecolor: "#222730",
+        tickfont: { size: 10, color: "#9CA3AF" },
         ...(layout.yaxis || {}),
       },
     };
@@ -112,7 +121,7 @@ export default function PlotlyChart({
   return (
     <div
       ref={containerRef}
-      className={`w-full rounded-lg bg-[#090e1c]/40 ${className}`}
+      className={`w-full rounded border border-[#222730] bg-[#0B0D10] ${className}`}
       style={{ minHeight: height }}
     />
   );
