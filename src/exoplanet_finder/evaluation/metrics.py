@@ -11,6 +11,7 @@ from sklearn.metrics import (
     brier_score_loss,
     confusion_matrix,
     f1_score,
+    log_loss,
     precision_recall_curve,
     precision_score,
     recall_score,
@@ -61,8 +62,45 @@ def expected_calibration_error(
     return float(ece)
 
 
+def compute_binary_nll(y_true: np.ndarray, y_prob: np.ndarray) -> float:
+    """Compute binary negative log-likelihood (log loss) with safe clipping."""
+    y = np.asarray(y_true, dtype=np.int64)
+    p = np.clip(np.asarray(y_prob, dtype=np.float64), 1e-7, 1.0 - 1e-7)
+    if len(y) == 0:
+        return 0.0
+    if len(np.unique(y)) < 2:
+        return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1.0 - p)))
+    return float(log_loss(y, p, labels=[0, 1]))
+
+
+def compute_calibration_summary(
+    y_true: np.ndarray,
+    logits: np.ndarray,
+    temperature: float,
+    bias: float = 0.0,
+) -> dict[str, float]:
+    """Compare uncalibrated (T=1, bias=0) vs calibrated NLL, ECE, and Brier score."""
+    from scipy.special import expit
+
+    y = np.asarray(y_true, dtype=np.int64)
+    z = np.asarray(logits, dtype=np.float64)
+    p_uncal = expit(z)
+    p_cal = expit((z + float(bias)) / max(float(temperature), 1e-4))
+    return {
+        "nll_uncal": compute_binary_nll(y, p_uncal),
+        "nll_cal": compute_binary_nll(y, p_cal),
+        "ece_uncal": expected_calibration_error(y, p_uncal, n_bins=10),
+        "ece_cal": expected_calibration_error(y, p_cal, n_bins=10),
+        "brier_uncal": float(brier_score_loss(y, np.clip(p_uncal, 0.0, 1.0))),
+        "brier_cal": float(brier_score_loss(y, np.clip(p_cal, 0.0, 1.0))),
+    }
+
+
 def compute_classification_metrics(
-    y_true: np.ndarray, y_prob: np.ndarray, threshold: float = 0.5
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    threshold: float = 0.5,
+    val_optimal_threshold: float | None = None,
 ) -> dict[str, Any]:
     """Compute full suite of imbalanced classification and calibration metrics."""
     y = np.asarray(y_true, dtype=np.int64)
@@ -73,7 +111,7 @@ def compute_classification_metrics(
     cm = confusion_matrix(y, y_pred, labels=[0, 1])
     tn, fp, fn, tp = (int(cm[0, 0]), int(cm[0, 1]), int(cm[1, 0]), int(cm[1, 1]))
 
-    return {
+    out: dict[str, Any] = {
         "n_samples": int(len(y)),
         "positive_rate": float(np.mean(y)) if len(y) else 0.0,
         "pr_auc": float(average_precision_score(y, p)) if has_both else 0.0,
@@ -88,8 +126,39 @@ def compute_classification_metrics(
         "precision_at_100": precision_at_k(y, p, 100),
         "brier_score": float(brier_score_loss(y, np.clip(p, 0.0, 1.0))),
         "ece": expected_calibration_error(y, p, n_bins=10),
+        "nll": compute_binary_nll(y, p),
         "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
     }
+    if val_optimal_threshold is not None:
+        thr = float(val_optimal_threshold)
+        y_pred_opt = (p >= thr).astype(np.int64)
+        out["val_optimal_threshold"] = thr
+        out["precision_val_tuned"] = float(precision_score(y, y_pred_opt, zero_division=0))
+        out["recall_val_tuned"] = float(recall_score(y, y_pred_opt, zero_division=0))
+        out["f1_val_tuned"] = float(f1_score(y, y_pred_opt, zero_division=0))
+    return out
+
+
+def _sample_bootstrap_indices(
+    rng: np.random.Generator,
+    n: int,
+    cluster_indices: list[np.ndarray] | None = None,
+) -> np.ndarray:
+    if cluster_indices is None:
+        return rng.integers(0, n, size=n)
+    n_clusters = len(cluster_indices)
+    chosen = rng.integers(0, n_clusters, size=n_clusters)
+    return np.concatenate([cluster_indices[c] for c in chosen])
+
+
+def _prepare_cluster_indices(groups: np.ndarray | None) -> list[np.ndarray] | None:
+    if groups is None:
+        return None
+    g_arr = np.asarray(groups)
+    unique_g = np.unique(g_arr)
+    if len(unique_g) < 5:
+        return None
+    return [np.where(g_arr == u)[0] for u in unique_g]
 
 
 def bootstrap_metric_cis(
@@ -98,21 +167,24 @@ def bootstrap_metric_cis(
     n_boot: int = 1000,
     threshold: float = 0.5,
     seed: int = 42,
+    groups: np.ndarray | None = None,
 ) -> dict[str, dict[str, float]]:
-    """Estimate 95% percentile bootstrap confidence intervals for primary metrics."""
+    """Estimate 95% percentile bootstrap CIs (star-cluster bootstrap when groups/kepid supplied)."""
     rng = np.random.default_rng(seed)
     y = np.asarray(y_true, dtype=np.int64)
     p = np.asarray(y_prob, dtype=np.float64)
     n = len(y)
+    clusters = _prepare_cluster_indices(groups)
 
     samples: dict[str, list[float]] = {
         "pr_auc": [],
         "roc_auc": [],
         "f1": [],
         "brier_score": [],
+        "ece": [],
     }
     for _ in range(n_boot):
-        idx = rng.integers(0, n, size=n)
+        idx = _sample_bootstrap_indices(rng, n, clusters)
         yb = y[idx]
         if len(np.unique(yb)) < 2:
             continue
@@ -121,6 +193,7 @@ def bootstrap_metric_cis(
         samples["roc_auc"].append(float(roc_auc_score(yb, pb)))
         samples["f1"].append(float(f1_score(yb, (pb >= threshold).astype(np.int64), zero_division=0)))
         samples["brier_score"].append(float(brier_score_loss(yb, np.clip(pb, 0.0, 1.0))))
+        samples["ece"].append(expected_calibration_error(yb, pb, n_bins=10))
 
     cis: dict[str, dict[str, float]] = {}
     for k, vals in samples.items():
@@ -142,17 +215,19 @@ def paired_bootstrap_pr_auc_diff(
     prob_b: np.ndarray,
     n_boot: int = 1000,
     seed: int = 42,
+    groups: np.ndarray | None = None,
 ) -> dict[str, float]:
-    """Paired bootstrap test of PR-AUC(B) - PR-AUC(A)."""
+    """Paired (cluster-)bootstrap test of PR-AUC(B) - PR-AUC(A)."""
     rng = np.random.default_rng(seed)
     y = np.asarray(y_true, dtype=np.int64)
     pa = np.asarray(prob_a, dtype=np.float64)
     pb = np.asarray(prob_b, dtype=np.float64)
     n = len(y)
+    clusters = _prepare_cluster_indices(groups)
 
     diffs: list[float] = []
     for _ in range(n_boot):
-        idx = rng.integers(0, n, size=n)
+        idx = _sample_bootstrap_indices(rng, n, clusters)
         yb = y[idx]
         if len(np.unique(yb)) < 2:
             continue
