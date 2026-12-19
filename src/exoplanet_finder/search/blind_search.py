@@ -144,7 +144,10 @@ def _run_bls_pass(
     n_periods: int | None = None,
 ) -> tuple[TransitCandidate, np.ndarray, np.ndarray]:
     """Run one Astropy BoxLeastSquares pass with uniform frequency sampling and local zoom."""
-    bls = BoxLeastSquares(time, flux)
+    med_f = float(np.median(flux))
+    mad_sigma = 1.4826 * float(np.median(np.abs(flux - med_f)))
+    sigma = mad_sigma if mad_sigma > 1e-6 else max(1e-6, float(np.std(flux)))
+    bls = BoxLeastSquares(time, flux, dy=np.full_like(flux, sigma))
     baseline = float(time[-1] - time[0]) if len(time) > 1 else 10.0
     if n_periods is None:
         n_periods = int(np.clip(round(baseline * 20.0), 3500, 12000))
