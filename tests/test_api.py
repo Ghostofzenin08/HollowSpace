@@ -65,7 +65,7 @@ def test_upload_blind_search_refold_and_pdf_export() -> None:
     assert len(res["candidates"]) >= 1
     assert len(res["scorecard"]) == 6
 
-    # Test instant interactive re-fold against cached upload
+    # Test instant interactive re-fold against cached upload (including optimize_t0 lock)
     r_fold = client.post(
         "/api/v1/analyze/fold",
         json={
@@ -73,9 +73,11 @@ def test_upload_blind_search_refold_and_pdf_export() -> None:
             "period": 3.5,
             "t0": 1.2,
             "duration_hours": 2.4,
+            "optimize_t0": True,
         },
     )
     assert r_fold.status_code == 200
+    assert abs(r_fold.json()["ephemeris"]["period"] - 3.5) < 0.1
 
     # Test 1-click PDF Vetting Dossier export
     r_pdf = client.post(
