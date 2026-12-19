@@ -14,42 +14,106 @@ import {
 interface ExplorePanelProps {
   onSelectTestBundle: (bundle: AnalysisBundle) => void;
   onLiveVetUnk: (item: UnkCandidateItem) => void;
+  subTab?: "test" | "unk";
+  onSubTabChange?: (tab: "test" | "unk") => void;
+  clsFilter?: string;
+  onClsFilterChange?: (cls: string) => void;
 }
+
+const cachedTestCatalog = new Map<string, TestCatalogItem[]>();
+let cachedUnkData: { items: UnkCandidateItem[]; total: number } | null = null;
 
 export default function ExplorePanel({
   onSelectTestBundle,
   onLiveVetUnk,
+  subTab: controlledSubTab,
+  onSubTabChange,
+  clsFilter: controlledClsFilter,
+  onClsFilterChange,
 }: ExplorePanelProps) {
-  const [subTab, setSubTab] = useState<"test" | "unk">("test");
-  const [clsFilter, setClsFilter] = useState<string>("ALL");
-  const [testItems, setTestItems] = useState<TestCatalogItem[]>([]);
-  const [unkItems, setUnkItems] = useState<UnkCandidateItem[]>([]);
-  const [unkTotal, setUnkTotal] = useState<number>(4630);
+  const [localSubTab, setLocalSubTab] = useState<"test" | "unk">("test");
+  const [localClsFilter, setLocalClsFilter] = useState<string>("ALL");
+  const subTab = controlledSubTab ?? localSubTab;
+  const clsFilter = controlledClsFilter ?? localClsFilter;
+
+  const setSubTab = (t: "test" | "unk") => {
+    setLocalSubTab(t);
+    onSubTabChange?.(t);
+  };
+  const setClsFilter = (c: string) => {
+    setLocalClsFilter(c);
+    onClsFilterChange?.(c);
+  };
+
+  const [testItems, setTestItems] = useState<TestCatalogItem[]>(
+    () => cachedTestCatalog.get(clsFilter) ?? []
+  );
+  const [unkItems, setUnkItems] = useState<UnkCandidateItem[]>(
+    () => cachedUnkData?.items ?? []
+  );
+  const [unkTotal, setUnkTotal] = useState<number>(() => cachedUnkData?.total ?? 4630);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadingIdx, setLoadingIdx] = useState<number | null>(null);
 
-  const loadCurrentTab = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    if (subTab === "test") {
-      fetchTestCatalog(clsFilter)
-        .then(setTestItems)
-        .catch((err) => setError(err?.message || "Failed to load held-out test catalog."))
-        .finally(() => setLoading(false));
-    } else {
-      fetchUnkLeaderboard(12, 35)
-        .then((res) => {
-          setUnkItems(res.items);
-          setUnkTotal(res.total_unk_catalog);
-        })
-        .catch((err) => setError(err?.message || "Failed to load unlabeled DR24 UNK catalog."))
-        .finally(() => setLoading(false));
-    }
-  }, [subTab, clsFilter]);
+  const loadCurrentTab = useCallback(
+    (forceRefresh = false, signal?: AbortSignal) => {
+      if (subTab === "test") {
+        const hit = !forceRefresh ? cachedTestCatalog.get(clsFilter) : undefined;
+        if (hit) {
+          setTestItems(hit);
+          setError(null);
+          setLoading(false);
+          return;
+        }
+        setLoading(true);
+        setError(null);
+        fetchTestCatalog(clsFilter, signal)
+          .then((items) => {
+            cachedTestCatalog.set(clsFilter, items);
+            setTestItems(items);
+          })
+          .catch((err) => {
+            if (err?.name !== "AbortError") {
+              setError(err?.message || "Failed to load held-out test catalog.");
+            }
+          })
+          .finally(() => {
+            if (!signal?.aborted) setLoading(false);
+          });
+      } else {
+        if (!forceRefresh && cachedUnkData) {
+          setUnkItems(cachedUnkData.items);
+          setUnkTotal(cachedUnkData.total);
+          setError(null);
+          setLoading(false);
+          return;
+        }
+        setLoading(true);
+        setError(null);
+        fetchUnkLeaderboard(12, 35, signal)
+          .then((res) => {
+            cachedUnkData = { items: res.items, total: res.total_unk_catalog };
+            setUnkItems(res.items);
+            setUnkTotal(res.total_unk_catalog);
+          })
+          .catch((err) => {
+            if (err?.name !== "AbortError") {
+              setError(err?.message || "Failed to load unlabeled DR24 UNK catalog.");
+            }
+          })
+          .finally(() => {
+            if (!signal?.aborted) setLoading(false);
+          });
+      }
+    },
+    [subTab, clsFilter]
+  );
 
   useEffect(() => {
-    loadCurrentTab();
+    const ac = new AbortController();
+    loadCurrentTab(false, ac.signal);
+    return () => ac.abort();
   }, [loadCurrentTab]);
 
   const handleInspect = async (idx: number) => {
@@ -118,7 +182,7 @@ export default function ExplorePanel({
             {error} (Render free-tier instances can take ~30s to wake from sleep.)
           </span>
           <button
-            onClick={loadCurrentTab}
+            onClick={() => loadCurrentTab(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/25 px-3 py-1.5 font-semibold text-white hover:bg-rose-500/40"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -129,7 +193,12 @@ export default function ExplorePanel({
 
       <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#0d1424]/85">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-400">Loading NASA DR24 catalog...</div>
+          <div className="space-y-2.5 p-6">
+            <div className="text-xs text-slate-400">Loading NASA DR24 catalog...</div>
+            {[0, 1, 2, 3, 4].map((row) => (
+              <div key={row} className="h-8 w-full animate-pulse rounded-lg bg-slate-800/60" />
+            ))}
+          </div>
         ) : subTab === "test" ? (
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
