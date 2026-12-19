@@ -240,7 +240,7 @@ def fetch_tess_payload(
 
 
 def parse_uploaded_light_curve(file_bytes: bytes, filename: str) -> LightCurvePayload:
-    """Parse an arbitrary user-uploaded CSV, TSV, or FITS light curve (Kepler/TESS/PLATO-ready)."""
+    """Parse a user-uploaded CSV, TSV, or FITS light curve."""
     lower = filename.lower()
     if lower.endswith((".fits", ".fit", ".fts")):
         with fits.open(io.BytesIO(file_bytes), memmap=False) as hdul:
