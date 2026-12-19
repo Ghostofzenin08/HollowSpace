@@ -1,29 +1,23 @@
 "use client";
 
 import React, { useCallback, useMemo, useState } from "react";
-import { Flame, RefreshCw, Sparkles } from "lucide-react";
+import { Flame, RefreshCw, SlidersHorizontal } from "lucide-react";
 import PlotlyChart from "./PlotlyChart";
 import type { AnalysisBundle, PixelDiagnostic } from "@/lib/api";
 
-interface WorkbenchChartsProps {
+interface PrimaryPlotsProps {
   bundle: AnalysisBundle;
-  pixelDiag: PixelDiagnostic | null;
   onRefold?: (period: number, t0: number, durationHours: number) => Promise<void>;
   refolding?: boolean;
 }
 
-export default function WorkbenchCharts({
-  bundle,
-  pixelDiag,
-  onRefold,
-  refolding,
-}: WorkbenchChartsProps) {
+export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps) {
   const [showGradCam, setShowGradCam] = useState(true);
+  const [showRefold, setShowRefold] = useState(false);
   const [periodInput, setPeriodInput] = useState(bundle.ephemeris.period.toString());
   const [t0Input, setT0Input] = useState(bundle.ephemeris.t0.toString());
   const [durInput, setDurInput] = useState(bundle.ephemeris.duration_hours.toString());
 
-  // Sync sliders/inputs when a new star bundle arrives
   React.useEffect(() => {
     setPeriodInput(bundle.ephemeris.period.toFixed(5));
     setT0Input(bundle.ephemeris.t0.toFixed(4));
@@ -40,6 +34,54 @@ export default function WorkbenchCharts({
     return Array.from({ length: n }, (_, i) => -4.0 + (8.0 * i) / Math.max(n - 1, 1));
   }, [bundle.views.local_view.length]);
 
+  const timelineTraces = useMemo(() => {
+    if (!bundle.timeline?.detrended_time?.length) return [];
+    return [
+      {
+        type: "scattergl",
+        mode: "markers",
+        name: "Detrended Flux",
+        x: bundle.timeline.detrended_time,
+        y: bundle.timeline.detrended_flux,
+        marker: { size: 2.5, color: "#38BDF8", opacity: 0.72 },
+      },
+    ];
+  }, [bundle.timeline]);
+
+  const timelineLayout = useMemo(
+    () => ({
+      xaxis: { title: "Time (BKJD / BTJD d)" },
+      yaxis: { title: "Relative Flux" },
+      showlegend: false,
+    }),
+    []
+  );
+
+  const periodogramTraces = useMemo(() => {
+    if (!bundle.periodogram?.periods?.length) return [];
+    return [
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Power",
+        x: bundle.periodogram.periods,
+        y: bundle.periodogram.powers,
+        line: { color: "#38BDF8", width: 1.4 },
+        fill: "tozeroy",
+        fillcolor: "rgba(56, 189, 248, 0.10)",
+      },
+    ];
+  }, [bundle.periodogram]);
+
+  const periodogramLayout = useMemo(
+    () => ({
+      xaxis: { title: "Trial Period (d)", type: "log" },
+      yaxis: { title: "Power (SNR)" },
+      showlegend: false,
+    }),
+    []
+  );
+
   const globalTraces = useMemo(() => {
     const g = bundle.views.global_view;
     const minY = Math.min(...g) - 0.15;
@@ -52,9 +94,9 @@ export default function WorkbenchCharts({
         y: [minY, maxY],
         z: [bundle.gradcam.global_cam, bundle.gradcam.global_cam],
         colorscale: [
-          [0, "rgba(15, 23, 42, 0.0)"],
-          [0.45, "rgba(251, 146, 60, 0.24)"],
-          [1.0, "rgba(239, 68, 68, 0.52)"],
+          [0, "rgba(11, 13, 16, 0.0)"],
+          [0.45, "rgba(251, 146, 60, 0.22)"],
+          [1.0, "rgba(239, 68, 68, 0.48)"],
         ],
         showscale: false,
         hoverinfo: "skip",
@@ -63,10 +105,10 @@ export default function WorkbenchCharts({
     traces.push({
       type: "scattergl",
       mode: "markers",
-      name: "Binned Global Flux",
+      name: "Global Flux",
       x: phaseGlobal,
       y: g,
-      marker: { size: 3.2, color: "#38bdf8", opacity: 0.9 },
+      marker: { size: 3.0, color: "#38BDF8", opacity: 0.9 },
     });
     return traces;
   }, [bundle.views.global_view, bundle.gradcam.global_cam, phaseGlobal, showGradCam]);
@@ -83,9 +125,9 @@ export default function WorkbenchCharts({
         y: [minY, maxY],
         z: [bundle.gradcam.local_cam, bundle.gradcam.local_cam],
         colorscale: [
-          [0, "rgba(15, 23, 42, 0.0)"],
-          [0.45, "rgba(251, 146, 60, 0.25)"],
-          [1.0, "rgba(239, 68, 68, 0.55)"],
+          [0, "rgba(11, 13, 16, 0.0)"],
+          [0.45, "rgba(251, 146, 60, 0.24)"],
+          [1.0, "rgba(239, 68, 68, 0.50)"],
         ],
         showscale: false,
         hoverinfo: "skip",
@@ -94,48 +136,18 @@ export default function WorkbenchCharts({
     traces.push({
       type: "scatter",
       mode: "lines+markers",
-      name: "Local Primary Transit",
+      name: "Local Transit",
       x: phaseLocal,
       y: loc,
-      line: { color: "#e2e8f0", width: 1.8 },
-      marker: { size: 3.5, color: "#38bdf8" },
+      line: { color: "#E6EAF0", width: 1.6 },
+      marker: { size: 3.2, color: "#38BDF8" },
     });
     return traces;
   }, [bundle.views.local_view, bundle.gradcam.local_cam, phaseLocal, showGradCam]);
 
-  const oddEvenTraces = useMemo(
-    () => [
-      {
-        type: "scatter",
-        mode: "lines",
-        name: "Odd Transits",
-        x: phaseLocal,
-        y: bundle.views.odd_view,
-        line: { color: "#38bdf8", width: 1.8 },
-      },
-      {
-        type: "scatter",
-        mode: "lines",
-        name: "Even Transits",
-        x: phaseLocal,
-        y: bundle.views.even_view,
-        line: { color: "#fb923c", width: 1.8, dash: "dash" },
-      },
-      {
-        type: "scatter",
-        mode: "lines",
-        name: "Secondary (Phase 0.5)",
-        x: phaseLocal,
-        y: bundle.views.secondary_view,
-        line: { color: "#f43f5e", width: 1.5 },
-      },
-    ],
-    [bundle.views.odd_view, bundle.views.even_view, bundle.views.secondary_view, phaseLocal]
-  );
-
   const globalLayout = useMemo(
     () => ({
-      xaxis: { title: "Orbital Phase (Fraction of Period)", range: [-0.5, 0.5] },
+      xaxis: { title: "Orbital Phase", range: [-0.5, 0.5] },
       yaxis: { title: "Normalized Flux" },
       showlegend: false,
     }),
@@ -144,135 +156,9 @@ export default function WorkbenchCharts({
 
   const localLayout = useMemo(
     () => ({
-      xaxis: { title: "Offset from Transit Center (Durations)" },
+      xaxis: { title: "Transit Offset (Durations)" },
       yaxis: { title: "Normalized Flux" },
       showlegend: false,
-    }),
-    []
-  );
-
-  const oddEvenLayout = useMemo(
-    () => ({
-      xaxis: { title: "Offset from Center (Durations)" },
-      yaxis: { title: "Flux (Primary Scale)" },
-      legend: { orientation: "h", y: 1.12, x: 0 },
-    }),
-    []
-  );
-
-  const timelineTraces = useMemo(() => {
-    if (!bundle.timeline?.detrended_time?.length) return [];
-    return [
-      {
-        type: "scattergl",
-        mode: "markers",
-        name: "Detrended Flux",
-        x: bundle.timeline.detrended_time,
-        y: bundle.timeline.detrended_flux,
-        marker: { size: 2.6, color: "#34d399", opacity: 0.75 },
-      },
-    ];
-  }, [bundle.timeline]);
-
-  const timelineLayout = useMemo(
-    () => ({
-      xaxis: { title: "Time (BKJD / BTJD days)" },
-      yaxis: { title: "Relative Flux" },
-      showlegend: false,
-    }),
-    []
-  );
-
-  const periodogramTraces = useMemo(() => {
-    if (!bundle.periodogram?.periods?.length) return [];
-    return [
-      {
-        type: "scatter",
-        mode: "lines",
-        name: "Transit SNR Power",
-        x: bundle.periodogram.periods,
-        y: bundle.periodogram.powers,
-        line: { color: "#a855f7", width: 1.4 },
-        fill: "tozeroy",
-        fillcolor: "rgba(168, 85, 247, 0.14)",
-      },
-    ];
-  }, [bundle.periodogram]);
-
-  const periodogramLayout = useMemo(
-    () => ({
-      xaxis: { title: "Trial Orbital Period (days)", type: "log" },
-      yaxis: { title: "BLS Power (SNR)" },
-      showlegend: false,
-    }),
-    []
-  );
-
-  const diagnosticsTraces = useMemo(() => {
-    if (!bundle.diagnostics) return [];
-    if (bundle.diagnostics.has_centroids) {
-      return [
-        {
-          type: "scatter",
-          mode: "lines",
-          name: "ΔCentroid X (σ)",
-          x: phaseLocal,
-          y: bundle.diagnostics.centroid_x,
-          line: { color: "#22d3ee", width: 1.5 },
-        },
-        {
-          type: "scatter",
-          mode: "lines",
-          name: "ΔCentroid Y (σ)",
-          x: phaseLocal,
-          y: bundle.diagnostics.centroid_y,
-          line: { color: "#f472b6", width: 1.5 },
-        },
-      ];
-    }
-    return [
-      {
-        type: "scatter",
-        mode: "lines",
-        name: "Baseline Stellar Trend",
-        x: bundle.diagnostics.flux_trend.map((_, i) => i),
-        y: bundle.diagnostics.flux_trend,
-        line: { color: "#fbbf24", width: 1.6 },
-      },
-    ];
-  }, [bundle.diagnostics, phaseLocal]);
-
-  const diagnosticsLayout = useMemo(
-    () => ({
-      xaxis: {
-        title: bundle.diagnostics?.has_centroids
-          ? "Offset from Transit Center (Durations)"
-          : "Normalized Baseline Bin",
-      },
-      yaxis: {
-        title: bundle.diagnostics?.has_centroids ? "Shift (σ)" : "Normalized Trend (z)",
-      },
-      legend: { orientation: "h", y: 1.12, x: 0 },
-    }),
-    [bundle.diagnostics?.has_centroids]
-  );
-
-  const pixelTraces = useMemo(() => {
-    if (!pixelDiag) return [];
-    return [
-      {
-        type: "heatmap",
-        z: pixelDiag.diff_image,
-        colorscale: "Inferno",
-        colorbar: { title: "ΔFlux" },
-      },
-    ];
-  }, [pixelDiag]);
-
-  const pixelLayout = useMemo(
-    () => ({
-      xaxis: { title: "Detector Column (px)" },
-      yaxis: { title: "Detector Row (px)", scaleanchor: "x" },
     }),
     []
   );
@@ -297,159 +183,192 @@ export default function WorkbenchCharts({
     [onRefold, bundle.ephemeris.t0, bundle.ephemeris.duration_hours]
   );
 
+  const hasTimeline = timelineTraces.length > 0;
+  const hasPeriodogram = periodogramTraces.length > 0;
+
   return (
-    <div className="space-y-4">
-      {/* Multi-Planet Candidates & Interactive Refold Bar */}
-      {(bundle.candidates?.length || bundle.cache_key) && (
-        <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            {bundle.candidates && bundle.candidates.length > 0 && (
-              <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Blind Search Candidates (Iterative Multi-Planet Peeling)
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {bundle.candidates.map((c) => {
-                    const active = Math.abs(c.period - bundle.ephemeris.period) < 1e-3;
-                    return (
-                      <button
-                        key={c.rank}
-                        disabled={!onRefold || refolding}
-                        onClick={() => onRefold?.(c.period, c.t0, c.duration_hours)}
-                        className={`rounded-xl border px-3 py-1.5 text-left font-mono text-xs transition ${
-                          active
-                            ? "border-sky-400 bg-sky-500/20 text-white"
-                            : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-sky-500/50"
-                        }`}
-                      >
-                        <div className="font-bold">
-                          #{c.rank} • P={c.period.toFixed(4)} d
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          SDE {c.sde.toFixed(1)} • {c.depth_ppm.toFixed(0)} ppm • {c.num_transits} tr
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+    <section className="space-y-4">
+      {/* Compact Target & Plot Toolbar */}
+      <div className="rounded-lg border border-[#222730] bg-[#13161C] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold tracking-tight text-[#E6EAF0]">
+              {bundle.target_id}
+            </h2>
+            <span className="rounded border border-[#222730] bg-[#0B0D10] px-2 py-0.5 font-mono text-[11px] uppercase text-[#9CA3AF]">
+              {bundle.mission}
+            </span>
+            {bundle.av_training_set && (
+              <span className="rounded border border-[#222730] bg-[#0B0D10] px-2 py-0.5 font-mono text-[11px] text-[#9CA3AF]">
+                {bundle.av_training_set}
+              </span>
             )}
+            {bundle.n_points ? (
+              <span className="font-mono tabular-nums text-xs text-[#6B7280]">
+                {bundle.n_points.toLocaleString()} cadences
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGradCam((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                showGradCam
+                  ? "border-orange-500/40 bg-orange-500/10 text-orange-300"
+                  : "border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:text-[#E6EAF0]"
+              }`}
+            >
+              <Flame className="h-3.5 w-3.5" />
+              Grad-CAM
+            </button>
 
             {bundle.cache_key && onRefold && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!refolding) handleManualRefold();
-                }}
-                className="flex flex-wrap items-end gap-2"
+              <button
+                type="button"
+                onClick={() => setShowRefold((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                  showRefold
+                    ? "border-[#38BDF8]/50 bg-[#0B0D10] text-[#E6EAF0]"
+                    : "border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:text-[#E6EAF0]"
+                }`}
               >
-                <div>
-                  <label className="block text-[10px] uppercase text-slate-400">Period (d)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={periodInput}
-                    onChange={(e) => setPeriodInput(e.target.value)}
-                    className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase text-slate-400">Epoch t0</label>
-                  <input
-                    type="number"
-                    step="0.05"
-                    value={t0Input}
-                    onChange={(e) => setT0Input(e.target.value)}
-                    className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase text-slate-400">Duration (h)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={durInput}
-                    onChange={(e) => setDurInput(e.target.value)}
-                    className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={refolding}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${refolding ? "animate-spin" : ""}`} />
-                  {refolding ? "Re-Folding..." : "Re-Fold & Score"}
-                </button>
-              </form>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Re-fold
+              </button>
             )}
           </div>
         </div>
-      )}
 
-      {/* Global Folded View + Grad-CAM Toggle */}
-      <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-200">
-            Global Folded Orbit (2001 Bins) — Secondary Eclipse & Orbital Context
-          </h3>
-          <button
-            onClick={() => setShowGradCam((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-              showGradCam
-                ? "border-orange-500/50 bg-orange-500/15 text-orange-300"
-                : "border-slate-700 bg-slate-900 text-slate-400"
-            }`}
+        {/* Multi-Planet Candidate Chips (if present) */}
+        {bundle.candidates && bundle.candidates.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#222730] pt-3">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+              Candidates
+            </span>
+            {bundle.candidates.map((c) => {
+              const active = Math.abs(c.period - bundle.ephemeris.period) < 1e-3;
+              return (
+                <button
+                  type="button"
+                  key={c.rank}
+                  disabled={!onRefold || refolding}
+                  onClick={() => onRefold?.(c.period, c.t0, c.duration_hours)}
+                  className={`rounded-md border px-2.5 py-1 text-left font-mono tabular-nums text-xs transition ${
+                    active
+                      ? "border-[#38BDF8] bg-[#18202B] text-[#E6EAF0]"
+                      : "border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:border-[#38BDF8]/50 hover:text-[#E6EAF0]"
+                  }`}
+                >
+                  #{c.rank} · P={c.period.toFixed(4)} d · {c.depth_ppm.toFixed(0)} ppm · SNR{" "}
+                  {c.snr.toFixed(1)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Collapsible Re-Fold Bar */}
+        {showRefold && bundle.cache_key && onRefold && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!refolding) handleManualRefold();
+            }}
+            className="mt-3 flex flex-wrap items-end gap-3 border-t border-[#222730] pt-3"
           >
-            <Flame className="h-3.5 w-3.5" />
-            1D Grad-CAM {showGradCam ? "ON" : "OFF"}
-          </button>
-        </div>
-        <PlotlyChart data={globalTraces} layout={globalLayout} height={290} />
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                Period (d)
+              </label>
+              <input
+                type="number"
+                step="0.0001"
+                value={periodInput}
+                onChange={(e) => setPeriodInput(e.target.value)}
+                className="mt-1 w-28 rounded border border-[#222730] bg-[#0B0D10] px-2.5 py-1 font-mono tabular-nums text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                Epoch t0
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                value={t0Input}
+                onChange={(e) => setT0Input(e.target.value)}
+                className="mt-1 w-28 rounded border border-[#222730] bg-[#0B0D10] px-2.5 py-1 font-mono tabular-nums text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                Duration (h)
+              </label>
+              <input
+                type="number"
+                step="0.05"
+                value={durInput}
+                onChange={(e) => setDurInput(e.target.value)}
+                className="mt-1 w-24 rounded border border-[#222730] bg-[#0B0D10] px-2.5 py-1 font-mono tabular-nums text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={refolding}
+              className="inline-flex items-center gap-1.5 rounded bg-[#38BDF8] px-3 py-1.5 text-xs font-semibold text-[#0B0D10] transition hover:bg-[#60CAFA] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refolding ? "animate-spin" : ""}`} />
+              {refolding ? "Re-folding..." : "Apply & Score"}
+            </button>
+          </form>
+        )}
       </div>
 
-      {/* Local Transit + Odd/Even/Secondary */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-          <h3 className="mb-1 text-sm font-semibold text-slate-200">
-            Local Primary Transit (±4 Durations) + 1D Grad-CAM
-          </h3>
-          <PlotlyChart data={localTraces} layout={localLayout} height={280} />
-        </div>
-
-        <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-          <h3 className="mb-1 text-sm font-semibold text-slate-200">
-            Eclipsing Binary Check (Odd vs. Even & Secondary Phase 0.5)
-          </h3>
-          <PlotlyChart data={oddEvenTraces} layout={oddEvenLayout} height={280} />
-        </div>
-      </div>
-
-      {/* Interactive Timeline (WebGL) & Clickable BLS Periodogram */}
-      {(bundle.timeline?.detrended_time?.length || bundle.periodogram?.periods?.length) && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {timelineTraces.length > 0 && (
-            <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-              <h3 className="mb-1 text-sm font-semibold text-slate-200">
-                WebGL Detrended Light Curve Timeline (Zoom & Pan at 60 FPS)
-              </h3>
-              <PlotlyChart data={timelineTraces} layout={timelineLayout} height={270} />
+      {/* Live Detrended Light Curve + Periodogram (when available) */}
+      {(hasTimeline || hasPeriodogram) && (
+        <div
+          className={`grid gap-4 ${
+            hasTimeline && hasPeriodogram ? "md:grid-cols-12" : "grid-cols-1"
+          }`}
+        >
+          {hasTimeline && (
+            <div
+              className={`rounded-lg border border-[#222730] bg-[#13161C] p-4 ${
+                hasPeriodogram ? "md:col-span-7" : ""
+              }`}
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+                  Light Curve
+                </h3>
+                <span className="font-mono tabular-nums text-[11px] text-[#6B7280]">
+                  {bundle.timeline?.detrended_time.length.toLocaleString()} pts
+                </span>
+              </div>
+              <PlotlyChart data={timelineTraces} layout={timelineLayout} height={240} />
             </div>
           )}
 
-          {periodogramTraces.length > 0 && (
-            <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-              <div className="mb-1 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-200">
-                  BLS/TLS Periodogram — Click Any Peak to Re-Fold Live
+          {hasPeriodogram && (
+            <div
+              className={`rounded-lg border border-[#222730] bg-[#13161C] p-4 ${
+                hasTimeline ? "md:col-span-5" : ""
+              }`}
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+                  Periodogram ({(bundle.search_method || "bls").toUpperCase()})
                 </h3>
-                <span className="font-mono text-[10px] text-sky-300">interactive</span>
+                <span className="font-mono text-[11px] text-[#6B7280]">
+                  Click peak to refold
+                </span>
               </div>
               <PlotlyChart
                 data={periodogramTraces}
                 layout={periodogramLayout}
-                height={270}
+                height={240}
                 onPointClick={handlePeriodogramClick}
               />
             </div>
@@ -457,34 +376,177 @@ export default function WorkbenchCharts({
         </div>
       )}
 
-      {/* Auxiliary Diagnostics: Centroid Motion + Flux Trend + Optional TPF Difference Image */}
-      {(bundle.diagnostics || pixelDiag) && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {bundle.diagnostics && (
-            <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
-              <h3 className="mb-1 text-sm font-semibold text-slate-200">
-                {bundle.diagnostics.has_centroids
-                  ? "Phase-Folded Centroid Offset (Background EB Check)"
-                  : "Pre-Detrending Stellar Flux Trend (ExoMiner++ Channel)"}
-              </h3>
-              <PlotlyChart data={diagnosticsTraces} layout={diagnosticsLayout} height={260} />
-            </div>
-          )}
+      {/* Folded Transit Plots (Global + Local) */}
+      <div className="grid gap-4 md:grid-cols-12">
+        <div className="rounded-lg border border-[#222730] bg-[#13161C] p-4 md:col-span-7">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+            Folded Orbit
+          </h3>
+          <PlotlyChart data={globalTraces} layout={globalLayout} height={245} />
+        </div>
 
-          {pixelDiag && (
-            <div className="rounded-2xl border border-indigo-500/30 bg-[#0d1424]/90 p-4">
-              <div className="mb-1 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-indigo-200">
-                  TPF In-Transit Difference Image ({pixelDiag.shape[0]}×{pixelDiag.shape[1]} px)
-                </h3>
-                <span className="font-mono text-[11px] text-indigo-300">
-                  Offset: {pixelDiag.peak_offset_pixels} px
-                </span>
-              </div>
-              <p className="mb-2 text-xs text-slate-400">{pixelDiag.verdict}</p>
-              <PlotlyChart data={pixelTraces} layout={pixelLayout} height={250} />
-            </div>
-          )}
+        <div className="rounded-lg border border-[#222730] bg-[#13161C] p-4 md:col-span-5">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+            Folded Transit
+          </h3>
+          <PlotlyChart data={localTraces} layout={localLayout} height={245} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+interface DiagnosticPlotsProps {
+  bundle: AnalysisBundle;
+  pixelDiag: PixelDiagnostic | null;
+}
+
+export function DiagnosticPlots({ bundle, pixelDiag }: DiagnosticPlotsProps) {
+  const phaseLocal = useMemo(() => {
+    const n = bundle.views.local_view.length;
+    return Array.from({ length: n }, (_, i) => -4.0 + (8.0 * i) / Math.max(n - 1, 1));
+  }, [bundle.views.local_view.length]);
+
+  const oddEvenTraces = useMemo(
+    () => [
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Odd",
+        x: phaseLocal,
+        y: bundle.views.odd_view,
+        line: { color: "#38BDF8", width: 1.6 },
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Even",
+        x: phaseLocal,
+        y: bundle.views.even_view,
+        line: { color: "#F59E0B", width: 1.6, dash: "dash" },
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Secondary (0.5)",
+        x: phaseLocal,
+        y: bundle.views.secondary_view,
+        line: { color: "#F43F5E", width: 1.4 },
+      },
+    ],
+    [bundle.views.odd_view, bundle.views.even_view, bundle.views.secondary_view, phaseLocal]
+  );
+
+  const oddEvenLayout = useMemo(
+    () => ({
+      xaxis: { title: "Transit Offset (Durations)" },
+      yaxis: { title: "Normalized Flux" },
+      legend: { orientation: "h", y: 1.14, x: 0 },
+    }),
+    []
+  );
+
+  const diagnosticsTraces = useMemo(() => {
+    if (!bundle.diagnostics) return [];
+    if (bundle.diagnostics.has_centroids) {
+      return [
+        {
+          type: "scatter",
+          mode: "lines",
+          name: "ΔX (σ)",
+          x: phaseLocal,
+          y: bundle.diagnostics.centroid_x,
+          line: { color: "#38BDF8", width: 1.5 },
+        },
+        {
+          type: "scatter",
+          mode: "lines",
+          name: "ΔY (σ)",
+          x: phaseLocal,
+          y: bundle.diagnostics.centroid_y,
+          line: { color: "#F59E0B", width: 1.5 },
+        },
+      ];
+    }
+    return [
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Flux Trend",
+        x: bundle.diagnostics.flux_trend.map((_, i) => i),
+        y: bundle.diagnostics.flux_trend,
+        line: { color: "#F59E0B", width: 1.5 },
+      },
+    ];
+  }, [bundle.diagnostics, phaseLocal]);
+
+  const diagnosticsLayout = useMemo(
+    () => ({
+      xaxis: {
+        title: bundle.diagnostics?.has_centroids ? "Transit Offset (Durations)" : "Baseline Bin",
+      },
+      yaxis: {
+        title: bundle.diagnostics?.has_centroids ? "Shift (σ)" : "Normalized Trend (z)",
+      },
+      legend: { orientation: "h", y: 1.14, x: 0 },
+    }),
+    [bundle.diagnostics?.has_centroids]
+  );
+
+  const pixelTraces = useMemo(() => {
+    if (!pixelDiag) return [];
+    return [
+      {
+        type: "heatmap",
+        z: pixelDiag.diff_image,
+        colorscale: "Inferno",
+        colorbar: { title: "ΔFlux" },
+      },
+    ];
+  }, [pixelDiag]);
+
+  const pixelLayout = useMemo(
+    () => ({
+      xaxis: { title: "Column (px)" },
+      yaxis: { title: "Row (px)", scaleanchor: "x" },
+    }),
+    []
+  );
+
+  const hasSecondaryCol = Boolean(bundle.diagnostics || pixelDiag);
+
+  return (
+    <div className={`grid gap-4 ${hasSecondaryCol ? "lg:grid-cols-2" : "grid-cols-1"}`}>
+      <div className="rounded-lg border border-[#222730] bg-[#13161C] p-4">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+          Odd / Even &amp; Secondary Eclipse
+        </h3>
+        <PlotlyChart data={oddEvenTraces} layout={oddEvenLayout} height={250} />
+      </div>
+
+      {bundle.diagnostics && (
+        <div className="rounded-lg border border-[#222730] bg-[#13161C] p-4">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+            {bundle.diagnostics.has_centroids
+              ? "In-Transit Centroid Offset"
+              : "Baseline Flux Trend"}
+          </h3>
+          <PlotlyChart data={diagnosticsTraces} layout={diagnosticsLayout} height={250} />
+        </div>
+      )}
+
+      {pixelDiag && (
+        <div className="rounded-lg border border-[#222730] bg-[#13161C] p-4 lg:col-span-2">
+          <div className="mb-1 flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">
+              TPF Difference Image ({pixelDiag.shape[0]}×{pixelDiag.shape[1]} px)
+            </h3>
+            <span className="font-mono tabular-nums text-xs text-[#E6EAF0]">
+              Offset: {pixelDiag.peak_offset_pixels} px
+            </span>
+          </div>
+          <p className="mb-2 text-xs text-[#9CA3AF]">{pixelDiag.verdict}</p>
+          <PlotlyChart data={pixelTraces} layout={pixelLayout} height={250} />
         </div>
       )}
     </div>
