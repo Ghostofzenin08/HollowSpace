@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Compass,
   Orbit,
-  RefreshCw,
   Search,
   SlidersHorizontal,
   Telescope,
@@ -23,9 +22,10 @@ import {
   fetchHealth,
   fetchPixelDiagnostic,
   fetchPresets,
-  fetchTestCatalog,
-  inspectTestTce,
+  fetchStaticPresetBundle,
+  hasStaticPreset,
   refoldStar,
+  seedStaticPresetCache,
   uploadLightCurve,
   type AnalysisBundle,
   type HealthStatus,
@@ -33,6 +33,10 @@ import {
   type PresetTarget,
   type UnkCandidateItem,
 } from "@/lib/api";
+import kepler90iBundleJson from "../../public/presets/kepler_90i.json";
+
+const KEPLER_90I_BUNDLE = kepler90iBundleJson as unknown as AnalysisBundle;
+seedStaticPresetCache("kepler_90i", KEPLER_90I_BUNDLE);
 
 const UI_STATE_KEY = "hollowspace_ui_v3";
 const BUNDLE_STATE_KEY = "hollowspace_bundle_v3";
@@ -55,8 +59,8 @@ export default function HomePage() {
 
   // Search form & expandable parameters drawer
   const [targetInput, setTargetInput] = useState("KIC 11442793");
-  const [mission, setMission] = useState<"auto" | "kepler" | "tess">("auto");
-  const [mode, setMode] = useState<"blind" | "manual">("blind");
+  const [mission, setMission] = useState<"auto" | "kepler" | "tess">("kepler");
+  const [mode, setMode] = useState<"blind" | "manual">("manual");
   const [searchMethod, setSearchMethod] = useState<"bls" | "tls">("bls");
   const [manualPeriod, setManualPeriod] = useState("14.44912");
   const [manualT0, setManualT0] = useState("2.2");
@@ -64,10 +68,8 @@ export default function HomePage() {
   const [paramsOpen, setParamsOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
-  // Active analysis & progress state
-  const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
-  const [initializingBundle, setInitializingBundle] = useState(true);
-  const [initError, setInitError] = useState(false);
+  // Active analysis & progress state — immediately hydrated with Kepler-90i static bundle (<100ms)
+  const [bundle, setBundle] = useState<AnalysisBundle>(KEPLER_90I_BUNDLE);
   const [pixelDiag, setPixelDiag] = useState<PixelDiagnostic | null>(null);
   const [progress, setProgress] = useState<{ step: string; pct: number; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,10 +79,10 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
 
   const hydratedRef = useRef(false);
-  const userActedRef = useRef(false);
   const scanAbortRef = useRef<AbortController | null>(null);
 
-  const loadWarmup = useCallback((shouldLoadSample: boolean, signal?: AbortSignal) => {
+  // Silently warm the Render inference server in the background without blocking first render
+  const warmBackend = useCallback((signal?: AbortSignal) => {
     setApiStatus("connecting");
     fetchHealth(signal)
       .then((h) => {
@@ -106,32 +108,9 @@ export default function HomePage() {
         }
       })
       .catch(() => {});
-
-    if (shouldLoadSample) {
-      setInitError(false);
-      fetchTestCatalog("PC", signal)
-        .then((items) => {
-          if (items.length > 0) return inspectTestTce(items[0].h5_idx, signal);
-          return null;
-        })
-        .then((b) => {
-          if (b && !userActedRef.current) {
-            setBundle(b);
-            setApiStatus("online");
-          }
-          setInitializingBundle(false);
-        })
-        .catch((err) => {
-          if (err?.name !== "AbortError" && !userActedRef.current) {
-            setInitError(true);
-            setInitializingBundle(false);
-          }
-        });
-    }
   }, []);
 
   useEffect(() => {
-    let restoredBundle = false;
     try {
       const rawUi = sessionStorage.getItem(UI_STATE_KEY);
       if (rawUi) {
@@ -159,8 +138,6 @@ export default function HomePage() {
         const parsedBundle = JSON.parse(rawBundle);
         if (parsedBundle?.target_id && parsedBundle?.views && parsedBundle?.prediction) {
           setBundle(parsedBundle);
-          setInitializingBundle(false);
-          restoredBundle = true;
         }
       }
     } catch {
@@ -169,12 +146,12 @@ export default function HomePage() {
 
     hydratedRef.current = true;
     const ac = new AbortController();
-    loadWarmup(!restoredBundle, ac.signal);
+    warmBackend(ac.signal);
     return () => {
       ac.abort();
       scanAbortRef.current?.abort();
     };
-  }, [loadWarmup]);
+  }, [warmBackend]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
@@ -227,17 +204,22 @@ export default function HomePage() {
     t0?: number;
     duration_hours?: number;
   }): Promise<AnalysisBundle | null> => {
-    userActedRef.current = true;
     scanAbortRef.current?.abort();
     const ac = new AbortController();
     scanAbortRef.current = ac;
 
     setError(null);
-    setInitError(false);
     setPixelDiag(null);
     setBusy(true);
     setNav("workbench");
-    setProgress({ step: "starting", pct: 5, message: "Starting inference pipeline..." });
+    setProgress({
+      step: "starting",
+      pct: 5,
+      message:
+        apiStatus === "online"
+          ? "Running live pipeline..."
+          : "Starting inference server (~30s on cold start)...",
+    });
 
     const reqTarget = opts?.target ?? targetInput;
     const reqMission = opts?.mission ?? mission;
@@ -259,7 +241,6 @@ export default function HomePage() {
         ac.signal
       );
       setBundle(result);
-      setInitializingBundle(false);
       setApiStatus("online");
       if (!health) {
         fetchHealth().then(setHealth).catch(() => {});
@@ -279,13 +260,28 @@ export default function HomePage() {
     }
   };
 
-  const handlePresetClick = (p: PresetTarget) => {
+  const handlePresetClick = async (p: PresetTarget) => {
+    scanAbortRef.current?.abort();
+    setError(null);
+    setPixelDiag(null);
+    setNav("workbench");
     setTargetInput(p.target);
     setMission(p.mission);
     setMode(p.mode);
     setManualPeriod(String(p.period));
     setManualT0(String(p.t0));
     setManualDur(String(p.duration_hours));
+
+    if (hasStaticPreset(p.id)) {
+      const staticBundle = await fetchStaticPresetBundle(p.id);
+      if (staticBundle) {
+        setBundle(staticBundle);
+        setProgress(null);
+        setBusy(false);
+        return;
+      }
+    }
+
     runLiveAnalysis({
       target: p.target,
       mission: p.mission,
@@ -297,15 +293,20 @@ export default function HomePage() {
   };
 
   const handleUpload = async (file: File) => {
-    userActedRef.current = true;
     setError(null);
     setPixelDiag(null);
     setBusy(true);
-    setProgress({ step: "upload", pct: 45, message: `Parsing ${file.name} and running BLS search...` });
+    setProgress({
+      step: "upload",
+      pct: 45,
+      message:
+        apiStatus === "online"
+          ? `Parsing ${file.name} and running BLS search...`
+          : `Starting inference server (~30s on cold start) for ${file.name}...`,
+    });
     try {
       const res = await uploadLightCurve(file);
       setBundle(res);
-      setInitializingBundle(false);
       setApiStatus("online");
       setProgress(null);
     } catch (e: any) {
@@ -317,20 +318,41 @@ export default function HomePage() {
   };
 
   const handleRefold = async (period: number, t0: number, durationHours: number) => {
-    if (!bundle?.cache_key) return;
+    const prevCandidates = bundle.candidates;
+    const prevPeriodogram = bundle.periodogram;
+
+    if (!bundle.cache_key) {
+      if (bundle.mission === "kepler" || bundle.mission === "tess") {
+        const rescanned = await runLiveAnalysis({
+          target: bundle.target_id,
+          mission: bundle.mission as "kepler" | "tess",
+          mode: "manual",
+          period,
+          t0,
+          duration_hours: durationHours,
+        });
+        if (rescanned) {
+          setBundle({
+            ...rescanned,
+            candidates: prevCandidates,
+            periodogram: prevPeriodogram,
+          });
+        }
+      }
+      return;
+    }
+
     setRefolding(true);
     setError(null);
     try {
       const updated = await refoldStar(bundle.cache_key, period, t0, durationHours);
       setBundle({
         ...updated,
-        candidates: bundle.candidates,
-        periodogram: bundle.periodogram,
+        candidates: prevCandidates,
+        periodogram: prevPeriodogram,
       });
     } catch (e: any) {
       const msg = e?.message || "Re-fold failed";
-      const prevCandidates = bundle.candidates;
-      const prevPeriodogram = bundle.periodogram;
       if (
         msg.toLowerCase().includes("expired") &&
         (bundle.mission === "kepler" || bundle.mission === "tess")
@@ -474,26 +496,30 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => {
-                if (apiStatus !== "online") loadWarmup(!bundle);
+                if (apiStatus !== "online") warmBackend();
               }}
               className="hidden shrink-0 items-center gap-2 rounded-md border border-[#222730] bg-[#13161C] px-2.5 py-1 text-xs lg:flex"
-              title={apiStatus === "offline" ? "Retry API connection" : "Inference backend status"}
+              title={
+                apiStatus === "online"
+                  ? "Live inference server online"
+                  : "Pre-computed presets ready; click to wake live API"
+              }
             >
               <span
                 className={`h-2 w-2 rounded-full ${
                   health
                     ? "bg-emerald-400"
                     : apiStatus === "connecting"
-                      ? "animate-pulse bg-[#38BDF8]"
-                      : "bg-rose-400"
+                      ? "bg-[#6B7280]"
+                      : "bg-amber-400"
                 }`}
               />
               <span className="font-mono tabular-nums text-[11px] text-[#9CA3AF]">
                 {health
                   ? `${health.inference_engine === "onnxruntime" ? "ONNX" : health.inference_engine.toUpperCase()} · ${health.n_ensemble_members}x`
                   : apiStatus === "connecting"
-                    ? "Connecting..."
-                    : "Offline · Retry"}
+                    ? "Warming API..."
+                    : "Static · Wake API"}
               </span>
             </button>
           </div>
@@ -767,58 +793,23 @@ export default function HomePage() {
             </section>
 
             {/* Primary Focus Flow: Light Curve & Folded Transit Plot -> Verdict & Diagnostics */}
-            {bundle ? (
-              <>
-                <PrimaryPlots
-                  bundle={bundle}
-                  onRefold={bundle.cache_key ? handleRefold : undefined}
-                  refolding={refolding}
-                />
-                <ScorecardPanel
-                  bundle={bundle}
-                  onDownloadPdf={handleDownloadPdf}
-                  onRunPixelDiag={handlePixelDiag}
-                  loadingPixel={loadingPixel}
-                  loadingPdf={loadingPdf}
-                />
-                <DiagnosticPlots bundle={bundle} pixelDiag={pixelDiag} />
-              </>
-            ) : initializingBundle ? (
-              <div className="space-y-4 rounded-lg border border-[#222730] bg-[#13161C] p-5">
-                <div className="flex items-center gap-2.5 text-xs text-[#9CA3AF]">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#38BDF8]" />
-                  <span className="font-mono">
-                    Starting inference server (~30s on cold start)...
-                  </span>
-                </div>
-                <div className="grid gap-4 lg:grid-cols-2">
-                  <div className="h-64 animate-pulse rounded border border-[#222730] bg-[#0B0D10]" />
-                  <div className="h-64 animate-pulse rounded border border-[#222730] bg-[#0B0D10]" />
-                </div>
-                <div className="h-32 w-full animate-pulse rounded border border-[#222730] bg-[#0B0D10]" />
-              </div>
-            ) : initError ? (
-              <div className="flex flex-col items-center gap-3 rounded-lg border border-[#222730] bg-[#13161C] p-10 text-center text-xs text-[#9CA3AF]">
-                <p>
-                  Server waking (~30s on cold start). Retry or pick a preset.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInitializingBundle(true);
-                    loadWarmup(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#222730] bg-[#0B0D10] px-3.5 py-1.5 text-xs font-medium text-[#E6EAF0] transition hover:border-[#38BDF8]/60"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 text-[#38BDF8]" />
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <div className="rounded-lg border border-[#222730] bg-[#13161C] p-12 text-center text-xs text-[#9CA3AF]">
-                Select a preset target, search by star ID, or upload a light curve.
-              </div>
-            )}
+            <PrimaryPlots
+              bundle={bundle}
+              onRefold={
+                bundle.cache_key || bundle.mission === "kepler" || bundle.mission === "tess"
+                  ? handleRefold
+                  : undefined
+              }
+              refolding={refolding}
+            />
+            <ScorecardPanel
+              bundle={bundle}
+              onDownloadPdf={handleDownloadPdf}
+              onRunPixelDiag={handlePixelDiag}
+              loadingPixel={loadingPixel}
+              loadingPdf={loadingPdf}
+            />
+            <DiagnosticPlots bundle={bundle} pixelDiag={pixelDiag} />
           </>
         )}
 
@@ -829,9 +820,7 @@ export default function HomePage() {
             clsFilter={exploreClsFilter}
             onClsFilterChange={setExploreClsFilter}
             onSelectTestBundle={(b) => {
-              userActedRef.current = true;
               setBundle(b);
-              setInitializingBundle(false);
               setPixelDiag(null);
               setNav("workbench");
             }}
