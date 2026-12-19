@@ -214,13 +214,10 @@ def train_single_member(
     }
 
 
-def train_ensemble(
+def _resolve_training_config(
     config_path: str | Path,
-    h5_path: str | Path,
-    split_col: str = "split",
     epochs_override: int | None = None,
     ensemble_size_override: int | None = None,
-    checkpoint_dir_override: str | Path | None = None,
     lr_override: float | None = None,
     use_pos_weight_override: bool | None = None,
     pos_weight_scale_override: float | None = None,
@@ -229,7 +226,6 @@ def train_ensemble(
     lr_schedule_override: str | None = None,
     calibration_override: str | None = None,
 ) -> dict[str, Any]:
-    """Train K independently seeded 1D CNNs, calibrate on Val, and score Test."""
     cfg = load_yaml(config_path)
     if epochs_override is not None:
         cfg["training"]["epochs"] = int(epochs_override)
@@ -249,60 +245,22 @@ def train_ensemble(
         cfg["training"]["lr_schedule"] = str(lr_schedule_override)
     if calibration_override is not None:
         cfg["training"]["calibration"] = str(calibration_override)
+    return cfg
 
-    device = get_device(prefer_gpu=True)
-    logger.info("Training %s on device=%s (split_col=%s)", cfg["model"]["name"], device, split_col)
 
-    use_mv_req = bool(cfg["model"].get("use_multiview", False))
-    train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=use_mv_req)
-    val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=use_mv_req)
-    test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=use_mv_req)
-
-    actual_mv = bool(use_mv_req and train_data.get("has_multiview", False))
-    cfg["model"]["use_multiview"] = actual_mv
-
-    ckpt_dir = Path(checkpoint_dir_override or cfg["training"]["checkpoint_dir"])
-    ckpt_dir.mkdir(parents=True, exist_ok=True)
-
-    base_seed = int(cfg["training"].get("seed", 42))
-    ensemble_size = int(cfg["training"].get("ensemble_size", 5))
-
-    val_ds = ExoplanetViewDataset(val_data, is_train=False, use_multiview=actual_mv)
-    test_ds = ExoplanetViewDataset(test_data, is_train=False, use_multiview=actual_mv)
-    val_loader = DataLoader(val_ds, batch_size=64, shuffle=False)
-    test_loader = DataLoader(test_ds, batch_size=64, shuffle=False)
-
-    val_logits_list: list[np.ndarray] = []
-    test_logits_list: list[np.ndarray] = []
-    ckpt_names: list[str] = []
-    member_summaries: list[dict[str, Any]] = []
-
-    for m_idx in range(ensemble_size):
-        member_seed = base_seed + m_idx * 101
-        ckpt_name = f"member_{m_idx:02d}_seed{member_seed}.pt"
-        model, summary = train_single_member(
-            cfg=cfg,
-            train_data=train_data,
-            val_data=val_data,
-            seed=member_seed,
-            device=device,
-            checkpoint_path=ckpt_dir / ckpt_name,
-        )
-        v_logits, v_labels = predict_loader(model, val_loader, device)
-        t_logits, t_labels = predict_loader(model, test_loader, device)
-        val_logits_list.append(v_logits)
-        test_logits_list.append(t_logits)
-        ckpt_names.append(ckpt_name)
-        member_summaries.append(summary)
-        logger.info(
-            "Member %d/%d complete | params=%d | best_epoch=%d | val_PR_AUC=%.4f",
-            m_idx + 1,
-            ensemble_size,
-            summary["n_params"],
-            summary["best_epoch"],
-            summary["best_val_pr_auc"],
-        )
-
+def _finalize_ensemble_artifacts(
+    cfg: dict[str, Any],
+    ckpt_dir: Path,
+    ckpt_names: list[str],
+    member_summaries: list[dict[str, Any]],
+    val_logits_list: list[np.ndarray],
+    test_logits_list: list[np.ndarray],
+    val_data: dict[str, Any],
+    test_data: dict[str, Any],
+    split_col: str,
+) -> dict[str, Any]:
+    v_labels = np.asarray(val_data["label"], dtype=np.int64)
+    t_labels = np.asarray(test_data["label"], dtype=np.int64)
     mean_val_logits = np.mean(np.stack(val_logits_list, axis=0), axis=0)
     mean_test_logits = np.mean(np.stack(test_logits_list, axis=0), axis=0)
 
@@ -395,6 +353,211 @@ def train_ensemble(
         test_class_counts,
     )
     return meta
+
+
+def train_and_eval_member(
+    config_path: str | Path,
+    h5_path: str | Path,
+    member_idx: int,
+    split_col: str = "split",
+    prefer_gpu: bool = True,
+    resume: bool = True,
+    checkpoint_dir_override: str | Path | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Train & evaluate one ensemble member and persist its checkpoint + logits for aggregation."""
+    cfg = _resolve_training_config(config_path, **overrides)
+    device = get_device(prefer_gpu=prefer_gpu)
+    use_mv_req = bool(cfg["model"].get("use_multiview", False))
+    train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=use_mv_req)
+    val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=use_mv_req)
+    test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=use_mv_req)
+
+    actual_mv = bool(use_mv_req and train_data.get("has_multiview", False))
+    cfg["model"]["use_multiview"] = actual_mv
+
+    ckpt_dir = Path(checkpoint_dir_override or cfg["training"]["checkpoint_dir"])
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    base_seed = int(cfg["training"].get("seed", 42))
+    member_seed = base_seed + int(member_idx) * 101
+    ckpt_name = f"member_{int(member_idx):02d}_seed{member_seed}.pt"
+    eval_path = ckpt_dir / f"member_{int(member_idx):02d}_seed{member_seed}.eval.npz"
+
+    if resume and (ckpt_dir / ckpt_name).exists() and eval_path.exists():
+        ev = np.load(eval_path, allow_pickle=True)
+        summary = json.loads(str(ev["summary_json"][0]))
+        return {
+            "member_idx": int(member_idx),
+            "ckpt_name": ckpt_name,
+            "val_pr_auc": float(summary["best_val_pr_auc"]),
+            "summary": summary,
+        }
+
+    model, summary = train_single_member(
+        cfg=cfg,
+        train_data=train_data,
+        val_data=val_data,
+        seed=member_seed,
+        device=device,
+        checkpoint_path=ckpt_dir / ckpt_name,
+    )
+    val_ds = ExoplanetViewDataset(val_data, is_train=False, use_multiview=actual_mv)
+    test_ds = ExoplanetViewDataset(test_data, is_train=False, use_multiview=actual_mv)
+    v_logits, _ = predict_loader(model, DataLoader(val_ds, batch_size=64, shuffle=False), device)
+    t_logits, _ = predict_loader(model, DataLoader(test_ds, batch_size=64, shuffle=False), device)
+
+    np.savez(
+        eval_path,
+        val_logits=v_logits.astype(np.float32),
+        test_logits=t_logits.astype(np.float32),
+        summary_json=np.array([json.dumps(summary)], dtype=object),
+    )
+    return {
+        "member_idx": int(member_idx),
+        "ckpt_name": ckpt_name,
+        "val_pr_auc": float(summary["best_val_pr_auc"]),
+        "summary": summary,
+    }
+
+
+def finalize_ensemble_from_members(
+    config_path: str | Path,
+    h5_path: str | Path,
+    split_col: str = "split",
+    checkpoint_dir_override: str | Path | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Load saved per-member eval logits, calibrate on Val, and write ensemble_meta.json + predictions.npz."""
+    cfg = _resolve_training_config(config_path, **overrides)
+    use_mv_req = bool(cfg["model"].get("use_multiview", False))
+    val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=use_mv_req)
+    test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=use_mv_req)
+    cfg["model"]["use_multiview"] = bool(use_mv_req and val_data.get("has_multiview", False))
+
+    ckpt_dir = Path(checkpoint_dir_override or cfg["training"]["checkpoint_dir"])
+    base_seed = int(cfg["training"].get("seed", 42))
+    ensemble_size = int(cfg["training"].get("ensemble_size", 5))
+
+    ckpt_names: list[str] = []
+    member_summaries: list[dict[str, Any]] = []
+    val_logits_list: list[np.ndarray] = []
+    test_logits_list: list[np.ndarray] = []
+    for m_idx in range(ensemble_size):
+        member_seed = base_seed + m_idx * 101
+        ckpt_name = f"member_{m_idx:02d}_seed{member_seed}.pt"
+        eval_path = ckpt_dir / f"member_{m_idx:02d}_seed{member_seed}.eval.npz"
+        ev = np.load(eval_path, allow_pickle=True)
+        ckpt_names.append(ckpt_name)
+        member_summaries.append(json.loads(str(ev["summary_json"][0])))
+        val_logits_list.append(ev["val_logits"].astype(np.float32))
+        test_logits_list.append(ev["test_logits"].astype(np.float32))
+
+    return _finalize_ensemble_artifacts(
+        cfg=cfg,
+        ckpt_dir=ckpt_dir,
+        ckpt_names=ckpt_names,
+        member_summaries=member_summaries,
+        val_logits_list=val_logits_list,
+        test_logits_list=test_logits_list,
+        val_data=val_data,
+        test_data=test_data,
+        split_col=split_col,
+    )
+
+
+def train_ensemble(
+    config_path: str | Path,
+    h5_path: str | Path,
+    split_col: str = "split",
+    epochs_override: int | None = None,
+    ensemble_size_override: int | None = None,
+    checkpoint_dir_override: str | Path | None = None,
+    lr_override: float | None = None,
+    use_pos_weight_override: bool | None = None,
+    pos_weight_scale_override: float | None = None,
+    min_epochs_override: int | None = None,
+    warmup_epochs_override: int | None = None,
+    lr_schedule_override: str | None = None,
+    calibration_override: str | None = None,
+) -> dict[str, Any]:
+    """Train K independently seeded 1D CNNs, calibrate on Val, and score Test."""
+    cfg = _resolve_training_config(
+        config_path,
+        epochs_override=epochs_override,
+        ensemble_size_override=ensemble_size_override,
+        lr_override=lr_override,
+        use_pos_weight_override=use_pos_weight_override,
+        pos_weight_scale_override=pos_weight_scale_override,
+        min_epochs_override=min_epochs_override,
+        warmup_epochs_override=warmup_epochs_override,
+        lr_schedule_override=lr_schedule_override,
+        calibration_override=calibration_override,
+    )
+
+    device = get_device(prefer_gpu=True)
+    logger.info("Training %s on device=%s (split_col=%s)", cfg["model"]["name"], device, split_col)
+
+    use_mv_req = bool(cfg["model"].get("use_multiview", False))
+    train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=use_mv_req)
+    val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=use_mv_req)
+    test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=use_mv_req)
+
+    actual_mv = bool(use_mv_req and train_data.get("has_multiview", False))
+    cfg["model"]["use_multiview"] = actual_mv
+
+    ckpt_dir = Path(checkpoint_dir_override or cfg["training"]["checkpoint_dir"])
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    base_seed = int(cfg["training"].get("seed", 42))
+    ensemble_size = int(cfg["training"].get("ensemble_size", 5))
+
+    val_ds = ExoplanetViewDataset(val_data, is_train=False, use_multiview=actual_mv)
+    test_ds = ExoplanetViewDataset(test_data, is_train=False, use_multiview=actual_mv)
+    val_loader = DataLoader(val_ds, batch_size=64, shuffle=False)
+    test_loader = DataLoader(test_ds, batch_size=64, shuffle=False)
+
+    val_logits_list: list[np.ndarray] = []
+    test_logits_list: list[np.ndarray] = []
+    ckpt_names: list[str] = []
+    member_summaries: list[dict[str, Any]] = []
+
+    for m_idx in range(ensemble_size):
+        member_seed = base_seed + m_idx * 101
+        ckpt_name = f"member_{m_idx:02d}_seed{member_seed}.pt"
+        model, summary = train_single_member(
+            cfg=cfg,
+            train_data=train_data,
+            val_data=val_data,
+            seed=member_seed,
+            device=device,
+            checkpoint_path=ckpt_dir / ckpt_name,
+        )
+        v_logits, _ = predict_loader(model, val_loader, device)
+        t_logits, _ = predict_loader(model, test_loader, device)
+        val_logits_list.append(v_logits)
+        test_logits_list.append(t_logits)
+        ckpt_names.append(ckpt_name)
+        member_summaries.append(summary)
+        logger.info(
+            "Member %d/%d complete | params=%d | best_epoch=%d | val_PR_AUC=%.4f",
+            m_idx + 1,
+            ensemble_size,
+            summary["n_params"],
+            summary["best_epoch"],
+            summary["best_val_pr_auc"],
+        )
+
+    return _finalize_ensemble_artifacts(
+        cfg=cfg,
+        ckpt_dir=ckpt_dir,
+        ckpt_names=ckpt_names,
+        member_summaries=member_summaries,
+        val_logits_list=val_logits_list,
+        test_logits_list=test_logits_list,
+        val_data=val_data,
+        test_data=test_data,
+        split_col=split_col,
+    )
 
 
 def main() -> None:
