@@ -126,3 +126,25 @@ def test_leakage_guard_catches_injected_forbidden_column() -> None:
     with pytest.raises(AssertionError, match="Forbidden leakage"):
         assert_no_kepid_leakage(bad, [11442793])
     assert "koi_score" in FORBIDDEN_LEAKAGE_COLUMNS
+
+
+def test_sample_stratified_stars_full_and_subset_prevalence() -> None:
+    from exoplanet_finder.data.mast_stream import sample_stratified_stars
+
+    raw = _make_synthetic_catalog(n_stars=150)
+    labeled, _, _ = clean_and_audit_catalog(
+        raw, allowed_labels=["PC", "AFP", "NTP"], positive_classes=["PC"]
+    )
+    split_df = create_kepid_grouped_splits(labeled, mandatory_holdout_kepids=[11442793])
+
+    full_df = sample_stratified_stars(split_df, max_tces=0, max_period_days=None, include_showcase_holdout=True)
+    assert len(full_df) == len(split_df)
+
+    filtered_full = sample_stratified_stars(split_df, max_tces=0, max_period_days=50.0, include_showcase_holdout=True)
+    assert len(filtered_full) < len(split_df)
+    assert (filtered_full["tce_period"] <= 50.0).all()
+
+    sub_df = sample_stratified_stars(split_df, max_tces=80, seed=42)
+    assert_no_kepid_leakage(sub_df, [11442793])
+    # Subset positive rate stays close to true catalog prevalence (~0.23) instead of hardcoded 0.40
+    assert 0.10 <= float(sub_df["label"].mean()) <= 0.36
