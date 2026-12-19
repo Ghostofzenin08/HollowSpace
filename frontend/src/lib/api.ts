@@ -72,6 +72,7 @@ export interface AnalysisBundle {
     period: number;
     t0: number;
     duration_hours: number;
+    depth_ppm?: number;
     snr?: number;
   };
   candidates?: TransitCandidate[];
@@ -156,51 +157,51 @@ export interface UnkCandidateItem {
 export const DEFAULT_PRESETS: PresetTarget[] = [
   {
     id: "kepler_90i",
-    name: "Kepler-90i (8th Planet Discovery)",
+    name: "Kepler-90i",
     target: "KIC 11442793",
     mission: "kepler",
     mode: "manual",
     period: 14.44912,
     t0: 2.2,
     duration_hours: 2.70408,
-    badge: "Planet (Held-Out)",
-    description: "Low-SNR (8.7) super-Earth discovered by Google Brain's AstroNet.",
+    badge: "Planet",
+    description: "Low-SNR super-Earth transit in Kepler-90.",
   },
   {
     id: "kepler_10b",
-    name: "Kepler-10b (Blind Search Ready)",
+    name: "Kepler-10b",
     target: "KIC 11904151",
     mission: "kepler",
     mode: "blind",
     period: 0.837495,
     t0: 131.574858,
     duration_hours: 1.811,
-    badge: "Rocky Planet",
-    description: "First confirmed rocky exoplanet; test zero-ephemeris blind search!",
+    badge: "Planet",
+    description: "Rocky ultra-short-period planet; blind search.",
   },
   {
     id: "eb_2973509",
-    name: "Eccentric Eclipsing Binary (KIC 2973509)",
+    name: "KIC 2973509",
     target: "KIC 2973509",
     mission: "kepler",
     mode: "manual",
     period: 6.62761,
     t0: 132.547,
     duration_hours: 6.13,
-    badge: "Eclipsing Binary",
-    description: "Held-out AFP with dramatic eccentric secondary eclipse at phase +0.43.",
+    badge: "Binary",
+    description: "Eccentric eclipsing binary with secondary eclipse.",
   },
   {
     id: "toi_700",
-    name: "TESS TOI-700 (Habitable-Zone Multi-Planet)",
+    name: "TOI-700",
     target: "TIC 150428135",
     mission: "tess",
     mode: "blind",
     period: 16.0511,
     t0: 1325.32,
     duration_hours: 3.4,
-    badge: "Active TESS",
-    description: "Live NASA TESS 2-min SPOC photometry of an M-dwarf multi-planet system.",
+    badge: "TESS",
+    description: "TESS 2-min SPOC multi-planet target.",
   },
 ];
 
