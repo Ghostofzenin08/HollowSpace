@@ -6,11 +6,13 @@ import logging
 import os
 import random
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
 import yaml
+
+if TYPE_CHECKING:
+    import torch
 
 
 def get_project_root() -> Path:
@@ -29,6 +31,8 @@ def load_yaml(path: str | Path) -> dict[str, Any]:
 
 def set_seed(seed: int = 42) -> None:
     """Set deterministic seeds across Python, NumPy, and PyTorch."""
+    import torch
+
     random.seed(seed)
     os.environ["PYTHONHASHSEED"] = str(seed)
     np.random.seed(seed)
@@ -41,6 +45,8 @@ def set_seed(seed: int = 42) -> None:
 
 def get_device(prefer_gpu: bool = True) -> torch.device:
     """Select CUDA if available and requested, otherwise CPU."""
+    import torch
+
     if prefer_gpu and torch.cuda.is_available():
         return torch.device("cuda")
     return torch.device("cpu")
