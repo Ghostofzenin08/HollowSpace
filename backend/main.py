@@ -51,6 +51,21 @@ logger = logging.getLogger("hollowspace.api")
 ROOT = get_project_root()
 DATA_CFG = load_yaml(ROOT / "configs/data.yaml")
 CACHE = PhotometryCache(ROOT / "data/cache/api_photometry_cache.sqlite")
+_DETREND_MEMO: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
+def _get_or_compute_detrended(
+    cache_key: str,
+    payload: LightCurvePayload,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    cached = _DETREND_MEMO.get(cache_key)
+    if cached is not None:
+        return cached
+    t_det, f_det, trend = blind_detrend(payload.time, payload.flux)
+    if len(_DETREND_MEMO) >= 16:
+        _DETREND_MEMO.pop(next(iter(_DETREND_MEMO)))
+    _DETREND_MEMO[cache_key] = (t_det, f_det, trend)
+    return t_det, f_det, trend
 
 app = FastAPI(
     title="HollowSpace v2 API",
@@ -191,22 +206,39 @@ def _run_full_analysis_bundle(
     search_method: str = "manual",
 ) -> dict[str, Any]:
     """Run 5-view + 4-diagnostic extraction, ONNX inference, 1D Grad-CAM, and Scorecard."""
-    views = generate_views(
-        time=payload.time,
-        flux=payload.flux,
-        period=period,
-        t0=t0,
-        duration_hours=duration_hours,
-        detrend=True,
-        return_detrended=True,
-    )
-    t_det = detrended_time if detrended_time is not None else (views.detrended_time if views.detrended_time is not None else payload.time)
-    f_det = detrended_flux if detrended_flux is not None else (views.detrended_flux if views.detrended_flux is not None else payload.flux)
+    if detrended_time is not None and detrended_flux is not None:
+        views = generate_views(
+            time=detrended_time,
+            flux=detrended_flux,
+            period=period,
+            t0=t0,
+            duration_hours=duration_hours,
+            detrend=False,
+            return_detrended=False,
+        )
+        t_det = detrended_time
+        f_det = detrended_flux
+    else:
+        views = generate_views(
+            time=payload.time,
+            flux=payload.flux,
+            period=period,
+            t0=t0,
+            duration_hours=duration_hours,
+            detrend=True,
+            return_detrended=True,
+        )
+        t_det = views.detrended_time if views.detrended_time is not None else payload.time
+        f_det = views.detrended_flux if views.detrended_flux is not None else payload.flux
 
     if trend_flux is None:
         trend_flux = views.detrended_trend
     if trend_flux is None:
         _, _, trend_flux = blind_detrend(payload.time, payload.flux)
+    if cache_key and cache_key not in _DETREND_MEMO:
+        if len(_DETREND_MEMO) >= 16:
+            _DETREND_MEMO.pop(next(iter(_DETREND_MEMO)))
+        _DETREND_MEMO[cache_key] = (t_det, f_det, trend_flux)
 
     diag = extract_diagnostic_channels(
         time=t_det,
@@ -627,9 +659,10 @@ def refold_cached_star(req: RefoldRequest) -> dict[str, Any]:
     if payload is None:
         raise HTTPException(status_code=404, detail="Cached light curve expired; re-run star analysis first.")
     period, t0, duration_hours = req.period, req.t0, req.duration_hours
+    t_det, f_det, trend_flux = _get_or_compute_detrended(req.cache_key, payload)
     if req.optimize_t0:
         period, t0, duration_hours = lock_single_period_ephemeris(
-            payload.time, payload.flux, req.period, req.t0, req.duration_hours
+            t_det, f_det, req.period, req.t0, req.duration_hours, already_detrended=True
         )
     return _run_full_analysis_bundle(
         payload=payload,
@@ -637,6 +670,9 @@ def refold_cached_star(req: RefoldRequest) -> dict[str, Any]:
         period=period,
         t0=t0,
         duration_hours=duration_hours,
+        detrended_time=t_det,
+        detrended_flux=f_det,
+        trend_flux=trend_flux,
         search_method="interactive_refold",
     )
 
