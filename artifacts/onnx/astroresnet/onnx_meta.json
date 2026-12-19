@@ -1,0 +1,42 @@
+{
+  "model_config": {
+    "name": "astroresnet_1d",
+    "global_bins": 2001,
+    "local_bins": 201,
+    "use_multiview": true,
+    "global_channels": [
+      16,
+      32,
+      64,
+      128,
+      128
+    ],
+    "local_channels": [
+      16,
+      32,
+      64
+    ],
+    "secondary_channels": [
+      16,
+      32
+    ],
+    "kernel_size": 5,
+    "dropout": 0.3,
+    "head_dims": [
+      256,
+      128
+    ]
+  },
+  "onnx_files": [
+    "member_00.onnx",
+    "member_01.onnx",
+    "member_02.onnx",
+    "member_03.onnx",
+    "member_04.onnx"
+  ],
+  "temperature": 1.4346369060956294,
+  "use_multiview": true,
+  "opset": 17,
+  "max_parity_diff": 4.76837158203125e-06,
+  "single_member_latency_ms": 36.937
+}
