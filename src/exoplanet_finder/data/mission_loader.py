@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -97,10 +98,11 @@ def fetch_kepler_payload(
     cy_parts: list[np.ndarray] = []
     has_centroids = True
 
-    for fname in fits_files:
-        f_resp = session.get(f"{dir_url}{fname}", timeout=timeout)
-        f_resp.raise_for_status()
-        with fits.open(io.BytesIO(f_resp.content), memmap=False) as hdul:
+    def _fetch_quarter(fname: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None] | None:
+        with requests.get(f"{dir_url}{fname}", headers=HTTP_HEADERS, timeout=timeout) as f_resp:
+            f_resp.raise_for_status()
+            raw_bytes = f_resp.content
+        with fits.open(io.BytesIO(raw_bytes), memmap=False) as hdul:
             data = hdul["LIGHTCURVE"].data
             t = np.asarray(data["TIME"], dtype=np.float64)
             f = np.asarray(data[col_upper], dtype=np.float64)
@@ -109,21 +111,28 @@ def fetch_kepler_payload(
             valid = np.isfinite(t) & np.isfinite(f) & ((q & KEPLER_DEFAULT_QUALITY_BITMASK) == 0)
             t_v, f_v = t[valid], f[valid]
             if len(t_v) < 10:
-                continue
+                return None
             med = float(np.median(f_v))
             if med <= 0.0:
-                continue
+                return None
 
             cx = _extract_centroid_col(data, "MOM_CENTR1", valid)
             cy = _extract_centroid_col(data, "MOM_CENTR2", valid)
+            return t_v, f_v / med, cx, cy
+
+    session.close()
+    with ThreadPoolExecutor(max_workers=min(4, len(fits_files))) as pool:
+        for res in pool.map(_fetch_quarter, fits_files):
+            if res is None:
+                continue
+            t_v, f_norm, cx, cy = res
             if cx is None or cy is None:
                 has_centroids = False
             else:
                 cx_parts.append(cx)
                 cy_parts.append(cy)
-
             t_parts.append(t_v)
-            f_parts.append(f_v / med)
+            f_parts.append(f_norm)
 
     if not t_parts:
         raise ValueError(f"No valid Kepler cadences found for KIC {kepid}.")
