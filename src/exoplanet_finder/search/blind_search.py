@@ -346,9 +346,13 @@ def lock_single_period_ephemeris(
     period: float,
     fallback_t0: float,
     fallback_duration_hours: float,
+    already_detrended: bool = False,
 ) -> tuple[float, float, float]:
     """Refine (period, t0, duration_hours) in a narrow +/-0.6% BLS lock around a clicked peak."""
-    t_det, f_det, _ = blind_detrend(time, flux)
+    if already_detrended:
+        t_det, f_det = remove_non_finite(time, flux)
+    else:
+        t_det, f_det, _ = blind_detrend(time, flux)
     if len(t_det) < 30 or period <= 0.05:
         return float(period), float(fallback_t0), float(fallback_duration_hours)
     if len(t_det) > 25000:
