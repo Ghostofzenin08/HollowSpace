@@ -17,7 +17,7 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --python 3.12
       - name: Lint with ruff
-        run: uv run ruff check src backend tests app
+        run: uv run ruff check src backend tests scripts
       - name: Run pytest suite (anti-leakage, blind search, ONNX parity, FastAPI)
         run: uv run pytest tests/ -v --tb=short
 
