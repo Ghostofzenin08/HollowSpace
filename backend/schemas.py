@@ -23,6 +23,7 @@ class RefoldRequest(BaseModel):
     period: float = Field(..., gt=0.05)
     t0: float
     duration_hours: float = Field(..., gt=0.1)
+    optimize_t0: bool = False
 
 
 class PixelDiagnosticRequest(BaseModel):
