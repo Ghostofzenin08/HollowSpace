@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #060913;
+  --bg-surface: #0d1424;
+  --bg-elevated: #131d33;
+  --border-subtle: rgba(148, 163, 184, 0.16);
+}
+
+html,
+body {
+  background-color: var(--bg-obsidian);
+  color: #e2e8f0;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+}
+
+.starfield-bg {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(56, 189, 248, 0.16), transparent),
+    radial-gradient(ellipse 50% 40% at 85% 10%, rgba(168, 85, 247, 0.12), transparent);
+}
