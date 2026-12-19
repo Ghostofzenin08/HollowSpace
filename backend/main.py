@@ -638,7 +638,7 @@ async def analyze_uploaded_file(
     t0: float | None = Form(None),
     duration_hours: float | None = Form(None),
 ) -> dict[str, Any]:
-    """Accept drag-and-drop CSV/TSV/FITS light curves (Kepler, TESS, or future PLATO)."""
+    """Accept drag-and-drop CSV, TSV, or FITS light curves."""
     content = await file.read()
     if len(content) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Uploaded file exceeds 25 MB limit.")
