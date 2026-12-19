@@ -340,6 +340,46 @@ def compute_local_periodogram_view(
         return np.zeros(num_bins, dtype=np.float32)
 
 
+def lock_single_period_ephemeris(
+    time: np.ndarray,
+    flux: np.ndarray,
+    period: float,
+    fallback_t0: float,
+    fallback_duration_hours: float,
+) -> tuple[float, float, float]:
+    """Refine (period, t0, duration_hours) in a narrow +/-0.6% BLS lock around a clicked peak."""
+    t_det, f_det, _ = blind_detrend(time, flux)
+    if len(t_det) < 30 or period <= 0.05:
+        return float(period), float(fallback_t0), float(fallback_duration_hours)
+    if len(t_det) > 25000:
+        step = int(np.ceil(len(t_det) / 20000))
+        t_s, f_s = t_det[::step], f_det[::step]
+    else:
+        t_s, f_s = t_det, f_det
+
+    med_f = float(np.median(f_s))
+    mad_sigma = 1.4826 * float(np.median(np.abs(f_s - med_f)))
+    sigma = mad_sigma if mad_sigma > 1e-6 else max(1e-6, float(np.std(f_s)))
+    bls = BoxLeastSquares(t_s, f_s, dy=np.full_like(f_s, sigma))
+
+    p_lo = max(0.06, period * 0.994)
+    p_hi = period * 1.006
+    grid = np.linspace(p_lo, p_hi, 35)
+    max_dur = min(0.35, 0.35 * period)
+    durations = np.linspace(0.03, max(0.05, max_dur), 8)
+    try:
+        res = bls.power(grid, durations, objective="snr")
+        power = np.nan_to_num(np.asarray(res.power, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        best_i = int(np.argmax(power))
+        return (
+            float(res.period[best_i]),
+            float(res.transit_time[best_i]),
+            float(res.duration[best_i]) * 24.0,
+        )
+    except Exception:
+        return float(period), float(fallback_t0), float(fallback_duration_hours)
+
+
 def candidate_to_dict(cand: TransitCandidate) -> dict[str, Any]:
     return {
         "rank": cand.rank,
