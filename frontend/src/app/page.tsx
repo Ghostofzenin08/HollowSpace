@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
   Compass,
   Orbit,
+  RefreshCw,
   Search,
   Telescope,
   Upload,
@@ -16,6 +17,7 @@ import ScorecardPanel from "@/components/ScorecardPanel";
 import WorkbenchCharts from "@/components/WorkbenchCharts";
 import {
   analyzeStarStream,
+  DEFAULT_PRESETS,
   downloadPdfDossier,
   fetchHealth,
   fetchPixelDiagnostic,
@@ -31,10 +33,17 @@ import {
   type UnkCandidateItem,
 } from "@/lib/api";
 
+const UI_STATE_KEY = "hollowspace_ui_v2";
+const BUNDLE_STATE_KEY = "hollowspace_bundle_v2";
+const PRESETS_STATE_KEY = "hollowspace_presets_v2";
+
 export default function HomePage() {
   const [nav, setNav] = useState<"workbench" | "explore" | "benchmarks">("workbench");
+  const [exploreSubTab, setExploreSubTab] = useState<"test" | "unk">("test");
+  const [exploreClsFilter, setExploreClsFilter] = useState<string>("ALL");
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [presets, setPresets] = useState<PresetTarget[]>([]);
+  const [apiStatus, setApiStatus] = useState<"connecting" | "online" | "offline">("connecting");
+  const [presets, setPresets] = useState<PresetTarget[]>(DEFAULT_PRESETS);
 
   // Search form state
   const [targetInput, setTargetInput] = useState("KIC 11442793");
@@ -47,6 +56,8 @@ export default function HomePage() {
 
   // Active analysis & progress state
   const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
+  const [initializingBundle, setInitializingBundle] = useState(true);
+  const [initError, setInitError] = useState(false);
   const [pixelDiag, setPixelDiag] = useState<PixelDiagnostic | null>(null);
   const [progress, setProgress] = useState<{ step: string; pct: number; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,20 +66,148 @@ export default function HomePage() {
   const [loadingPdf, setLoadingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchHealth().then(setHealth).catch(() => setHealth(null));
-    fetchPresets().then(setPresets).catch(() => {});
-    // Preload a held-out real Kepler test TCE immediately so the workbench is alive on first paint!
-    fetchTestCatalog("PC")
-      .then((items) => {
-        if (items.length > 0) return inspectTestTce(items[0].h5_idx);
-        return null;
+  const hydratedRef = useRef(false);
+  const userActedRef = useRef(false);
+  const scanAbortRef = useRef<AbortController | null>(null);
+
+  const loadWarmup = useCallback((shouldLoadSample: boolean, signal?: AbortSignal) => {
+    setApiStatus("connecting");
+    fetchHealth(signal)
+      .then((h) => {
+        setHealth(h);
+        setApiStatus("online");
       })
-      .then((b) => {
-        if (b) setBundle(b);
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          setHealth(null);
+          setApiStatus("offline");
+        }
+      });
+
+    fetchPresets(signal)
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setPresets(list);
+          try {
+            sessionStorage.setItem(PRESETS_STATE_KEY, JSON.stringify(list));
+          } catch {
+            // ignore storage quota errors
+          }
+        }
       })
       .catch(() => {});
+
+    if (shouldLoadSample) {
+      setInitError(false);
+      fetchTestCatalog("PC", signal)
+        .then((items) => {
+          if (items.length > 0) return inspectTestTce(items[0].h5_idx, signal);
+          return null;
+        })
+        .then((b) => {
+          if (b && !userActedRef.current) {
+            setBundle(b);
+            setApiStatus("online");
+          }
+          setInitializingBundle(false);
+        })
+        .catch((err) => {
+          if (err?.name !== "AbortError" && !userActedRef.current) {
+            setInitError(true);
+            setInitializingBundle(false);
+          }
+        });
+    }
   }, []);
+
+  useEffect(() => {
+    let restoredBundle = false;
+    try {
+      const rawUi = sessionStorage.getItem(UI_STATE_KEY);
+      if (rawUi) {
+        const s = JSON.parse(rawUi);
+        if (s.nav === "workbench" || s.nav === "explore" || s.nav === "benchmarks") setNav(s.nav);
+        if (s.exploreSubTab === "test" || s.exploreSubTab === "unk") setExploreSubTab(s.exploreSubTab);
+        if (typeof s.exploreClsFilter === "string") setExploreClsFilter(s.exploreClsFilter);
+        if (typeof s.targetInput === "string") setTargetInput(s.targetInput);
+        if (s.mission === "auto" || s.mission === "kepler" || s.mission === "tess") setMission(s.mission);
+        if (s.mode === "blind" || s.mode === "manual") setMode(s.mode);
+        if (s.searchMethod === "bls" || s.searchMethod === "tls") setSearchMethod(s.searchMethod);
+        if (typeof s.manualPeriod === "string") setManualPeriod(s.manualPeriod);
+        if (typeof s.manualT0 === "string") setManualT0(s.manualT0);
+        if (typeof s.manualDur === "string") setManualDur(s.manualDur);
+      }
+
+      const rawPresets = sessionStorage.getItem(PRESETS_STATE_KEY);
+      if (rawPresets) {
+        const parsed = JSON.parse(rawPresets);
+        if (Array.isArray(parsed) && parsed.length > 0) setPresets(parsed);
+      }
+
+      const rawBundle = sessionStorage.getItem(BUNDLE_STATE_KEY);
+      if (rawBundle) {
+        const parsedBundle = JSON.parse(rawBundle);
+        if (parsedBundle?.target_id && parsedBundle?.views && parsedBundle?.prediction) {
+          setBundle(parsedBundle);
+          setInitializingBundle(false);
+          restoredBundle = true;
+        }
+      }
+    } catch {
+      // ignore corrupted session storage
+    }
+
+    hydratedRef.current = true;
+    const ac = new AbortController();
+    loadWarmup(!restoredBundle, ac.signal);
+    return () => {
+      ac.abort();
+      scanAbortRef.current?.abort();
+    };
+  }, [loadWarmup]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    try {
+      sessionStorage.setItem(
+        UI_STATE_KEY,
+        JSON.stringify({
+          nav,
+          exploreSubTab,
+          exploreClsFilter,
+          targetInput,
+          mission,
+          mode,
+          searchMethod,
+          manualPeriod,
+          manualT0,
+          manualDur,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    nav,
+    exploreSubTab,
+    exploreClsFilter,
+    targetInput,
+    mission,
+    mode,
+    searchMethod,
+    manualPeriod,
+    manualT0,
+    manualDur,
+  ]);
+
+  useEffect(() => {
+    if (!hydratedRef.current || !bundle) return;
+    try {
+      sessionStorage.setItem(BUNDLE_STATE_KEY, JSON.stringify(bundle));
+    } catch {
+      // ignore storage quota errors on huge timelines
+    }
+  }, [bundle]);
 
   const runLiveAnalysis = async (opts?: {
     target?: string;
@@ -77,8 +216,14 @@ export default function HomePage() {
     period?: number;
     t0?: number;
     duration_hours?: number;
-  }) => {
+  }): Promise<AnalysisBundle | null> => {
+    userActedRef.current = true;
+    scanAbortRef.current?.abort();
+    const ac = new AbortController();
+    scanAbortRef.current = ac;
+
     setError(null);
+    setInitError(false);
     setPixelDiag(null);
     setBusy(true);
     setNav("workbench");
@@ -100,15 +245,27 @@ export default function HomePage() {
           duration_hours: reqMode === "manual" ? (opts?.duration_hours ?? parseFloat(manualDur)) : undefined,
           max_segments: reqMission === "tess" ? 2 : reqMode === "manual" ? 16 : 6,
         },
-        (p) => setProgress(p)
+        (p) => setProgress(p),
+        ac.signal
       );
       setBundle(result);
+      setInitializingBundle(false);
+      setApiStatus("online");
+      if (!health) {
+        fetchHealth().then(setHealth).catch(() => {});
+      }
       setProgress(null);
+      return result;
     } catch (e: any) {
-      setError(e?.message || "Live analysis failed");
+      if (e?.name !== "AbortError") {
+        setError(e?.message || "Live analysis failed");
+      }
       setProgress(null);
+      return null;
     } finally {
-      setBusy(false);
+      if (scanAbortRef.current === ac) {
+        setBusy(false);
+      }
     }
   };
 
@@ -130,6 +287,7 @@ export default function HomePage() {
   };
 
   const handleUpload = async (file: File) => {
+    userActedRef.current = true;
     setError(null);
     setPixelDiag(null);
     setBusy(true);
@@ -137,6 +295,8 @@ export default function HomePage() {
     try {
       const res = await uploadLightCurve(file);
       setBundle(res);
+      setInitializingBundle(false);
+      setApiStatus("online");
       setProgress(null);
     } catch (e: any) {
       setError(e?.message || "Upload failed");
@@ -159,7 +319,32 @@ export default function HomePage() {
         periodogram: bundle.periodogram,
       });
     } catch (e: any) {
-      setError(e?.message || "Re-fold failed");
+      const msg = e?.message || "Re-fold failed";
+      const prevCandidates = bundle.candidates;
+      const prevPeriodogram = bundle.periodogram;
+      if (
+        msg.toLowerCase().includes("expired") &&
+        (bundle.mission === "kepler" || bundle.mission === "tess")
+      ) {
+        setRefolding(false);
+        const rescanned = await runLiveAnalysis({
+          target: bundle.target_id,
+          mission: bundle.mission as "kepler" | "tess",
+          mode: "manual",
+          period,
+          t0,
+          duration_hours: durationHours,
+        });
+        if (rescanned) {
+          setBundle({
+            ...rescanned,
+            candidates: prevCandidates,
+            periodogram: prevPeriodogram,
+          });
+        }
+        return;
+      }
+      setError(msg);
     } finally {
       setRefolding(false);
     }
@@ -269,16 +454,31 @@ export default function HomePage() {
             </button>
           </nav>
 
-          <div className="hidden items-center gap-2 rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs md:flex">
+          <button
+            type="button"
+            onClick={() => {
+              if (apiStatus !== "online") loadWarmup(!bundle);
+            }}
+            className="hidden items-center gap-2 rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs md:flex"
+            title={apiStatus === "offline" ? "Retry API connection" : "Backend inference status"}
+          >
             <Activity
-              className={`h-3.5 w-3.5 ${health ? "text-emerald-400" : "text-rose-400"}`}
+              className={`h-3.5 w-3.5 ${
+                health
+                  ? "text-emerald-400"
+                  : apiStatus === "connecting"
+                    ? "animate-pulse text-sky-400"
+                    : "text-rose-400"
+              }`}
             />
             <span className="font-mono text-[11px] text-slate-300">
               {health
                 ? `${health.inference_engine.toUpperCase()} • ${health.n_ensemble_members}x Ensemble`
-                : "API Offline"}
+                : apiStatus === "connecting"
+                  ? "Connecting API..."
+                  : "API Offline • Retry"}
             </span>
-          </div>
+          </button>
         </div>
       </header>
 
@@ -289,100 +489,111 @@ export default function HomePage() {
             <section className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-5 shadow-xl">
               <div className="grid gap-4 lg:grid-cols-12">
                 <div className="space-y-3 lg:col-span-8">
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <div className="relative flex-1">
-                      <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-                      <input
-                        type="text"
-                        value={targetInput}
-                        onChange={(e) => setTargetInput(e.target.value)}
-                        placeholder="Enter Star Name, KIC ID, or TIC ID (e.g. Kepler-90, TIC 150428135)..."
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-                      />
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!busy) runLiveAnalysis();
+                    }}
+                    className="space-y-3"
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                        <input
+                          type="text"
+                          value={targetInput}
+                          onChange={(e) => setTargetInput(e.target.value)}
+                          placeholder="Enter Star Name, KIC ID, or TIC ID (e.g. Kepler-90, TIC 150428135)..."
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                        />
+                      </div>
+                      <select
+                        value={mission}
+                        onChange={(e) => setMission(e.target.value as any)}
+                        className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-sky-500 focus:outline-none"
+                      >
+                        <option value="auto">Auto Mission</option>
+                        <option value="kepler">NASA Kepler</option>
+                        <option value="tess">NASA TESS (2-min)</option>
+                      </select>
+                      <select
+                        value={mode}
+                        onChange={(e) => setMode(e.target.value as any)}
+                        className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-sky-500 focus:outline-none"
+                      >
+                        <option value="blind">Blind Search (No Ephemeris)</option>
+                        <option value="manual">Manual Ephemeris</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="rounded-xl bg-gradient-to-r from-sky-400 to-indigo-400 px-5 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:brightness-110 disabled:opacity-50"
+                      >
+                        {busy ? "Scanning..." : "Scan Star"}
+                      </button>
                     </div>
-                    <select
-                      value={mission}
-                      onChange={(e) => setMission(e.target.value as any)}
-                      className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-sky-500 focus:outline-none"
-                    >
-                      <option value="auto">Auto Mission</option>
-                      <option value="kepler">NASA Kepler</option>
-                      <option value="tess">NASA TESS (2-min)</option>
-                    </select>
-                    <select
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value as any)}
-                      className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-sky-500 focus:outline-none"
-                    >
-                      <option value="blind">Blind Search (No Ephemeris)</option>
-                      <option value="manual">Manual Ephemeris</option>
-                    </select>
-                    <button
-                      onClick={() => runLiveAnalysis()}
-                      disabled={busy}
-                      className="rounded-xl bg-gradient-to-r from-sky-400 to-indigo-400 px-5 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:brightness-110 disabled:opacity-50"
-                    >
-                      {busy ? "Scanning..." : "Scan Star"}
-                    </button>
-                  </div>
 
-                  {mode === "manual" ? (
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <label className="text-[10px] uppercase text-slate-400">Period (days)</label>
-                        <input
-                          value={manualPeriod}
-                          onChange={(e) => setManualPeriod(e.target.value)}
-                          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                        />
+                    {mode === "manual" ? (
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[10px] uppercase text-slate-400">Period (days)</label>
+                          <input
+                            value={manualPeriod}
+                            onChange={(e) => setManualPeriod(e.target.value)}
+                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] uppercase text-slate-400">Epoch t0 (BKJD/BTJD)</label>
+                          <input
+                            value={manualT0}
+                            onChange={(e) => setManualT0(e.target.value)}
+                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] uppercase text-slate-400">Duration (hours)</label>
+                          <input
+                            value={manualDur}
+                            onChange={(e) => setManualDur(e.target.value)}
+                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="text-[10px] uppercase text-slate-400">Epoch t0 (BKJD/BTJD)</label>
-                        <input
-                          value={manualT0}
-                          onChange={(e) => setManualT0(e.target.value)}
-                          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                        />
+                    ) : (
+                      <div className="flex items-center gap-3 text-xs text-slate-400">
+                        <span>Periodogram Engine:</span>
+                        <button
+                          type="button"
+                          onClick={() => setSearchMethod("bls")}
+                          className={`rounded-md px-2 py-0.5 font-mono ${
+                            searchMethod === "bls"
+                              ? "bg-sky-500/20 text-sky-300"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          Astropy BLS (Fast)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSearchMethod("tls")}
+                          className={`rounded-md px-2 py-0.5 font-mono ${
+                            searchMethod === "tls"
+                              ? "bg-purple-500/20 text-purple-300"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          Transit Least Squares (TLS)
+                        </button>
                       </div>
-                      <div>
-                        <label className="text-[10px] uppercase text-slate-400">Duration (hours)</label>
-                        <input
-                          value={manualDur}
-                          onChange={(e) => setManualDur(e.target.value)}
-                          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-3 text-xs text-slate-400">
-                      <span>Periodogram Engine:</span>
-                      <button
-                        onClick={() => setSearchMethod("bls")}
-                        className={`rounded-md px-2 py-0.5 font-mono ${
-                          searchMethod === "bls"
-                            ? "bg-sky-500/20 text-sky-300"
-                            : "text-slate-400 hover:text-white"
-                        }`}
-                      >
-                        Astropy BLS (Fast)
-                      </button>
-                      <button
-                        onClick={() => setSearchMethod("tls")}
-                        className={`rounded-md px-2 py-0.5 font-mono ${
-                          searchMethod === "tls"
-                            ? "bg-purple-500/20 text-purple-300"
-                            : "text-slate-400 hover:text-white"
-                        }`}
-                      >
-                        Transit Least Squares (TLS)
-                      </button>
-                    </div>
-                  )}
+                    )}
+                  </form>
 
                   {/* Curated Presets */}
                   <div className="flex flex-wrap gap-2 pt-1">
                     {presets.map((p) => (
                       <button
+                        type="button"
                         key={p.id}
                         disabled={busy}
                         onClick={() => handlePresetClick(p)}
@@ -460,6 +671,35 @@ export default function HomePage() {
                   refolding={refolding}
                 />
               </>
+            ) : initializingBundle ? (
+              <div className="space-y-4 rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-6">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>Restoring observatory session &amp; warming ONNX ensemble...</span>
+                  <span className="font-mono text-sky-300">Ready shortly</span>
+                </div>
+                <div className="h-28 w-full animate-pulse rounded-xl bg-slate-800/55" />
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="h-56 animate-pulse rounded-xl bg-slate-800/45" />
+                  <div className="h-56 animate-pulse rounded-xl bg-slate-800/45" />
+                </div>
+              </div>
+            ) : initError ? (
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-[#0d1424]/70 p-10 text-center text-sm text-slate-300">
+                <p>
+                  Could not preload a held-out sample (Render free-tier instances can take ~30s to wake from sleep), or select any preset above to run a live scan.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInitializingBundle(true);
+                    loadWarmup(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry Sample Load
+                </button>
+              </div>
             ) : (
               <div className="rounded-2xl border border-slate-800 bg-[#0d1424]/70 p-12 text-center text-sm text-slate-400">
                 Select a preset star above, run a blind search on any KIC/TIC target, or upload a light curve to begin.
@@ -470,8 +710,14 @@ export default function HomePage() {
 
         {nav === "explore" && (
           <ExplorePanel
+            subTab={exploreSubTab}
+            onSubTabChange={setExploreSubTab}
+            clsFilter={exploreClsFilter}
+            onClsFilterChange={setExploreClsFilter}
             onSelectTestBundle={(b) => {
+              userActedRef.current = true;
               setBundle(b);
+              setInitializingBundle(false);
               setPixelDiag(null);
               setNav("workbench");
             }}
