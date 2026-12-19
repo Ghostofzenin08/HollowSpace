@@ -121,7 +121,7 @@ def fetch_kepler_payload(
             return t_v, f_v / med, cx, cy
 
     session.close()
-    with ThreadPoolExecutor(max_workers=min(4, len(fits_files))) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, len(fits_files))) as pool:
         for res in pool.map(_fetch_quarter, fits_files):
             if res is None:
                 continue
