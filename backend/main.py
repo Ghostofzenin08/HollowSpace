@@ -35,11 +35,9 @@ from exoplanet_finder.data.mission_loader import (
     parse_uploaded_light_curve,
 )
 from exoplanet_finder.data.preprocessing import LightCurveViews, generate_views
-from exoplanet_finder.evaluation.gradcam import compute_ensemble_gradcam
 from exoplanet_finder.evaluation.pixel_diagnostics import compute_tpf_difference_image
 from exoplanet_finder.evaluation.report_pdf import generate_vetting_dossier_pdf
 from exoplanet_finder.inference.onnx_ensemble import OnnxExoplanetEnsemble
-from exoplanet_finder.models.ensemble import ExoplanetEnsemble
 from exoplanet_finder.search.blind_search import (
     blind_detrend,
     candidate_to_dict,
@@ -71,7 +69,7 @@ app.add_middleware(
 
 class _InferenceState:
     onnx_ensemble: OnnxExoplanetEnsemble | None = None
-    torch_ensemble: ExoplanetEnsemble | None = None
+    torch_ensemble: Any = None
     engine_name: str = "unloaded"
 
 
@@ -79,7 +77,7 @@ STATE = _InferenceState()
 
 
 def _get_onnx_or_torch() -> tuple[Any, str]:
-    """Prefer sub-15ms ONNX Runtime for predictions; fall back to PyTorch if ONNX not exported."""
+    """Prefer sub-20ms ONNX Runtime (zero PyTorch memory); fall back to PyTorch only if needed."""
     if STATE.onnx_ensemble is not None:
         return STATE.onnx_ensemble, "onnxruntime"
     onnx_dir = ROOT / "artifacts/onnx/astroresnet"
@@ -93,14 +91,41 @@ def _get_onnx_or_torch() -> tuple[Any, str]:
     return pt, "pytorch"
 
 
-def _get_torch_ensemble() -> ExoplanetEnsemble:
-    """Lazy-load PyTorch ensemble (used for 1D Grad-CAM saliency maps)."""
+def _get_torch_ensemble() -> Any:
+    """Lazy-load PyTorch ensemble only when ONNX models are unavailable."""
     if STATE.torch_ensemble is None:
+        from exoplanet_finder.models.ensemble import ExoplanetEnsemble
+
         ckpt_dir = ROOT / "artifacts/checkpoints/astroresnet"
         if not (ckpt_dir / "ensemble_meta.json").exists():
             raise HTTPException(status_code=503, detail="No trained AstroResNet checkpoints available.")
         STATE.torch_ensemble = ExoplanetEnsemble.from_checkpoint_dir(ckpt_dir, device="cpu")
     return STATE.torch_ensemble
+
+
+def _compute_saliency(
+    engine: Any,
+    engine_label: str,
+    views: LightCurveViews,
+) -> dict[str, np.ndarray]:
+    if engine_label == "onnxruntime":
+        return engine.compute_saliency(
+            views.global_view,
+            views.local_view,
+            views.odd_view,
+            views.even_view,
+            views.secondary_view,
+        )
+    from exoplanet_finder.evaluation.gradcam import compute_ensemble_gradcam
+
+    return compute_ensemble_gradcam(
+        engine,
+        views.global_view,
+        views.local_view,
+        views.odd_view,
+        views.even_view,
+        views.secondary_view,
+    )
 
 
 def _downsample_xy(x: np.ndarray, y: np.ndarray, max_points: int = 3500) -> tuple[list[float], list[float]]:
@@ -138,6 +163,8 @@ def _run_full_analysis_bundle(
     f_det = detrended_flux if detrended_flux is not None else (views.detrended_flux if views.detrended_flux is not None else payload.flux)
 
     if trend_flux is None:
+        trend_flux = views.detrended_trend
+    if trend_flux is None:
         _, _, trend_flux = blind_detrend(payload.time, payload.flux)
 
     diag = extract_diagnostic_channels(
@@ -161,16 +188,7 @@ def _run_full_analysis_bundle(
     )
     pred["engine"] = engine_label
 
-    # 1D Grad-CAM via PyTorch hooks
-    torch_ens = _get_torch_ensemble()
-    cams = compute_ensemble_gradcam(
-        torch_ens,
-        views.global_view,
-        views.local_view,
-        views.odd_view,
-        views.even_view,
-        views.secondary_view,
-    )
+    cams = _compute_saliency(engine, engine_label, views)
     scorecard = build_traffic_light_scorecard(views, diag)
 
     raw_t, raw_f = _downsample_xy(payload.time, payload.flux, max_points=3000)
@@ -371,10 +389,7 @@ def inspect_test_tce(h5_idx: int) -> dict[str, Any]:
     )
     pred["engine"] = engine_label
 
-    torch_ens = _get_torch_ensemble()
-    cams = compute_ensemble_gradcam(
-        torch_ens, views.global_view, views.local_view, views.odd_view, views.even_view, views.secondary_view
-    )
+    cams = _compute_saliency(engine, engine_label, views)
     scorecard = build_traffic_light_scorecard(views, diag=None)
 
     return {
