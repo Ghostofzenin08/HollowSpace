@@ -317,9 +317,18 @@ export default function HomePage() {
     }
   };
 
-  const handleRefold = async (period: number, t0: number, durationHours: number) => {
+  const handleRefold = async (
+    period: number,
+    t0: number,
+    durationHours: number,
+    optimizeT0 = false
+  ) => {
     const prevCandidates = bundle.candidates;
     const prevPeriodogram = bundle.periodogram;
+    const prevSearchMethod =
+      bundle.search_method && bundle.search_method !== "interactive_refold"
+        ? bundle.search_method
+        : "bls";
 
     if (!bundle.cache_key) {
       if (bundle.mission === "kepler" || bundle.mission === "tess") {
@@ -332,6 +341,26 @@ export default function HomePage() {
           duration_hours: durationHours,
         });
         if (rescanned) {
+          if (optimizeT0 && rescanned.cache_key) {
+            try {
+              const locked = await refoldStar(
+                rescanned.cache_key,
+                period,
+                t0,
+                durationHours,
+                true
+              );
+              setBundle({
+                ...locked,
+                search_method: prevSearchMethod,
+                candidates: prevCandidates,
+                periodogram: prevPeriodogram,
+              });
+              return;
+            } catch {
+              // fall back to rescanned bundle
+            }
+          }
           setBundle({
             ...rescanned,
             candidates: prevCandidates,
@@ -345,9 +374,10 @@ export default function HomePage() {
     setRefolding(true);
     setError(null);
     try {
-      const updated = await refoldStar(bundle.cache_key, period, t0, durationHours);
+      const updated = await refoldStar(bundle.cache_key, period, t0, durationHours, optimizeT0);
       setBundle({
         ...updated,
+        search_method: prevSearchMethod,
         candidates: prevCandidates,
         periodogram: prevPeriodogram,
       });
