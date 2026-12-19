@@ -15,7 +15,7 @@ class AnalyzeStarRequest(BaseModel):
     period: float | None = Field(default=None, gt=0.05)
     t0: float | None = None
     duration_hours: float | None = Field(default=None, gt=0.1)
-    max_segments: int = Field(default=4, ge=1, le=18)
+    max_segments: int = Field(default=16, ge=1, le=18)
 
 
 class RefoldRequest(BaseModel):
