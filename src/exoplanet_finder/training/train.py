@@ -14,9 +14,15 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from torch.utils.data import DataLoader
 
 from exoplanet_finder.data.dataset import ExoplanetViewDataset, load_h5_split
+from exoplanet_finder.evaluation.metrics import (
+    compute_calibration_summary,
+    compute_classification_metrics,
+)
 from exoplanet_finder.models.ensemble import (
     apply_temperature,
     build_model,
+    find_optimal_f1_threshold,
+    fit_platt_scaling,
     fit_temperature_scaling,
 )
 from exoplanet_finder.training.losses import build_loss
@@ -45,6 +51,37 @@ def predict_loader(
     return np.concatenate(all_logits), np.concatenate(all_labels).astype(np.int64)
 
 
+def _build_scheduler(
+    optimizer: torch.optim.Optimizer,
+    lr_schedule: str,
+    epochs: int,
+    warmup_epochs: int,
+) -> tuple[Any, str]:
+    schedule_name = lr_schedule.lower()
+    if schedule_name == "plateau":
+        sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="max", factor=0.5, patience=3, min_lr=1e-6
+        )
+        return sched, "plateau"
+
+    warm = max(0, min(int(warmup_epochs), max(epochs - 1, 0)))
+    if warm > 0:
+        warmup = torch.optim.lr_scheduler.LinearLR(
+            optimizer, start_factor=0.1, end_factor=1.0, total_iters=warm
+        )
+        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=max(epochs - warm, 1), eta_min=1e-6
+        )
+        sched = torch.optim.lr_scheduler.SequentialLR(
+            optimizer, schedulers=[warmup, cosine], milestones=[warm]
+        )
+        return sched, "step"
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=max(epochs, 1), eta_min=1e-6
+    )
+    return sched, "step"
+
+
 def train_single_member(
     cfg: dict[str, Any],
     train_data: dict[str, Any],
@@ -53,7 +90,7 @@ def train_single_member(
     device: torch.device,
     checkpoint_path: Path,
 ) -> tuple[torch.nn.Module, dict[str, Any]]:
-    """Train one seeded 1D CNN member with CosineAnnealingLR and Val PR-AUC early stopping."""
+    """Train one seeded 1D CNN member with warmup/cosine LR and Val PR-AUC early stopping."""
     set_seed(seed)
     model_cfg = dict(cfg["model"])
     aug_cfg = cfg.get("augmentation", {})
@@ -82,7 +119,10 @@ def train_single_member(
     pos_weight = None
     if bool(tr_cfg.get("use_pos_weight", False)):
         pos_rate = float(np.mean(train_data["label"]))
-        pos_weight = (1.0 - pos_rate) / max(pos_rate, 1e-4)
+        raw_pw = (1.0 - pos_rate) / max(pos_rate, 1e-4)
+        pw_mode = str(tr_cfg.get("pos_weight_mode", "linear")).lower()
+        pw_scale = float(tr_cfg.get("pos_weight_scale", 1.0))
+        pos_weight = (float(np.sqrt(raw_pw)) if pw_mode == "sqrt" else raw_pw) * pw_scale
     criterion = build_loss(tr_cfg.get("loss", "bce"), pos_weight=pos_weight).to(device)
 
     optimizer = torch.optim.AdamW(
@@ -91,7 +131,10 @@ def train_single_member(
         weight_decay=float(tr_cfg.get("weight_decay", 0.0)),
     )
     epochs = int(tr_cfg.get("epochs", 40))
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
+    min_epochs = min(int(tr_cfg.get("min_epochs", 1)), epochs)
+    warmup_epochs = int(tr_cfg.get("warmup_epochs", 0))
+    lr_schedule = str(tr_cfg.get("lr_schedule", "cosine"))
+    scheduler, sched_kind = _build_scheduler(optimizer, lr_schedule, epochs, warmup_epochs)
     patience = int(tr_cfg.get("early_stopping_patience", 8))
 
     use_amp = device.type == "cuda"
@@ -127,7 +170,6 @@ def train_single_member(
             running_loss += float(loss.item()) * len(y)
             n_seen += len(y)
 
-        scheduler.step()
         train_loss = running_loss / max(n_seen, 1)
 
         val_logits, val_labels = predict_loader(model, val_loader, device)
@@ -135,8 +177,19 @@ def train_single_member(
         val_ap = float(average_precision_score(val_labels, val_probs)) if len(np.unique(val_labels)) > 1 else 0.0
         val_auc = float(roc_auc_score(val_labels, val_probs)) if len(np.unique(val_labels)) > 1 else 0.5
 
+        if sched_kind == "plateau":
+            scheduler.step(val_ap)
+        else:
+            scheduler.step()
+
         history.append(
-            {"epoch": epoch, "train_loss": train_loss, "val_pr_auc": val_ap, "val_roc_auc": val_auc}
+            {
+                "epoch": epoch,
+                "lr": float(optimizer.param_groups[0]["lr"]),
+                "train_loss": train_loss,
+                "val_pr_auc": val_ap,
+                "val_roc_auc": val_auc,
+            }
         )
 
         if val_ap > best_val_ap + 1e-5:
@@ -146,7 +199,7 @@ def train_single_member(
             torch.save(model.state_dict(), checkpoint_path)
         else:
             epochs_without_improve += 1
-            if epochs_without_improve >= patience:
+            if epoch >= min_epochs and epochs_without_improve >= patience:
                 logger.info("Seed %d early stopped at epoch %d (best Val PR-AUC=%.4f)", seed, epoch, best_val_ap)
                 break
 
@@ -154,6 +207,7 @@ def train_single_member(
     return model, {
         "seed": seed,
         "n_params": n_params,
+        "pos_weight_used": float(pos_weight) if pos_weight is not None else None,
         "best_epoch": best_epoch,
         "best_val_pr_auc": best_val_ap,
         "history": history,
@@ -167,13 +221,34 @@ def train_ensemble(
     epochs_override: int | None = None,
     ensemble_size_override: int | None = None,
     checkpoint_dir_override: str | Path | None = None,
+    lr_override: float | None = None,
+    use_pos_weight_override: bool | None = None,
+    pos_weight_scale_override: float | None = None,
+    min_epochs_override: int | None = None,
+    warmup_epochs_override: int | None = None,
+    lr_schedule_override: str | None = None,
+    calibration_override: str | None = None,
 ) -> dict[str, Any]:
-    """Train K independently seeded 1D CNNs, calibrate temperature on Val, and score Test."""
+    """Train K independently seeded 1D CNNs, calibrate on Val, and score Test."""
     cfg = load_yaml(config_path)
     if epochs_override is not None:
         cfg["training"]["epochs"] = int(epochs_override)
     if ensemble_size_override is not None:
         cfg["training"]["ensemble_size"] = int(ensemble_size_override)
+    if lr_override is not None:
+        cfg["training"]["learning_rate"] = float(lr_override)
+    if use_pos_weight_override is not None:
+        cfg["training"]["use_pos_weight"] = bool(use_pos_weight_override)
+    if pos_weight_scale_override is not None:
+        cfg["training"]["pos_weight_scale"] = float(pos_weight_scale_override)
+    if min_epochs_override is not None:
+        cfg["training"]["min_epochs"] = int(min_epochs_override)
+    if warmup_epochs_override is not None:
+        cfg["training"]["warmup_epochs"] = int(warmup_epochs_override)
+    if lr_schedule_override is not None:
+        cfg["training"]["lr_schedule"] = str(lr_schedule_override)
+    if calibration_override is not None:
+        cfg["training"]["calibration"] = str(calibration_override)
 
     device = get_device(prefer_gpu=True)
     logger.info("Training %s on device=%s (split_col=%s)", cfg["model"]["name"], device, split_col)
@@ -231,21 +306,55 @@ def train_ensemble(
     mean_val_logits = np.mean(np.stack(val_logits_list, axis=0), axis=0)
     mean_test_logits = np.mean(np.stack(test_logits_list, axis=0), axis=0)
 
-    # Fit post-hoc temperature scaling strictly on validation logits
-    temperature = fit_temperature_scaling(mean_val_logits, v_labels)
-    val_probs = apply_temperature(mean_val_logits, temperature)
-    test_probs = apply_temperature(mean_test_logits, temperature)
+    cal_req = str(cfg["training"].get("calibration", "auto")).lower()
+    use_pw = bool(cfg["training"].get("use_pos_weight", False))
+    cal_method = "platt" if (cal_req == "platt" or (cal_req == "auto" and use_pw)) else "temperature"
+
+    if cal_method == "platt":
+        temperature, cal_bias = fit_platt_scaling(mean_val_logits, v_labels)
+    else:
+        temperature = fit_temperature_scaling(mean_val_logits, v_labels)
+        cal_bias = 0.0
+
+    val_probs = apply_temperature(mean_val_logits, temperature, bias=cal_bias)
+    test_probs = apply_temperature(mean_test_logits, temperature, bias=cal_bias)
+    val_optimal_threshold = find_optimal_f1_threshold(val_probs, v_labels)
+
+    val_cal_summary = compute_calibration_summary(v_labels, mean_val_logits, temperature, bias=cal_bias)
+    test_cal_summary = compute_calibration_summary(t_labels, mean_test_logits, temperature, bias=cal_bias)
+    test_metrics = compute_classification_metrics(
+        t_labels, test_probs, threshold=0.5, val_optimal_threshold=val_optimal_threshold
+    )
+    av_arr = np.asarray([str(x) for x in test_data["av_training_set"]])
+    test_class_counts = {
+        "N_PC": int(np.sum(av_arr == "PC")),
+        "N_AFP": int(np.sum(av_arr == "AFP")),
+        "N_NTP": int(np.sum(av_arr == "NTP")),
+        "n_total": int(len(t_labels)),
+        "n_kepids": int(len(np.unique(test_data["kepid"]))),
+    }
 
     meta = {
         "model_config": cfg["model"],
+        "training_config": cfg["training"],
         "checkpoints": ckpt_names,
-        "temperature": temperature,
+        "calibration_method": cal_method,
+        "temperature": float(temperature),
+        "calibration_bias": float(cal_bias),
+        "val_optimal_threshold": float(val_optimal_threshold),
         "split_col": split_col,
         "n_params": member_summaries[0]["n_params"],
         "val_pr_auc": float(average_precision_score(v_labels, val_probs)),
         "val_roc_auc": float(roc_auc_score(v_labels, val_probs)),
-        "test_pr_auc": float(average_precision_score(t_labels, test_probs)),
-        "test_roc_auc": float(roc_auc_score(t_labels, test_probs)),
+        "test_pr_auc": float(test_metrics["pr_auc"]),
+        "test_roc_auc": float(test_metrics["roc_auc"]),
+        "test_f1_at_05": float(test_metrics["f1"]),
+        "test_f1_val_tuned": float(test_metrics.get("f1_val_tuned", test_metrics["f1"])),
+        "test_ece": float(test_metrics["ece"]),
+        "test_brier": float(test_metrics["brier_score"]),
+        "val_calibration": val_cal_summary,
+        "test_calibration": test_cal_summary,
+        "test_class_counts": test_class_counts,
         "members": member_summaries,
     }
     (ckpt_dir / "ensemble_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -255,6 +364,7 @@ def train_ensemble(
         val_logits=mean_val_logits.astype(np.float32),
         val_probs=val_probs.astype(np.float32),
         val_labels=v_labels.astype(np.int64),
+        val_optimal_threshold=np.array([val_optimal_threshold], dtype=np.float32),
         test_logits=mean_test_logits.astype(np.float32),
         test_probs=test_probs.astype(np.float32),
         test_labels=t_labels.astype(np.int64),
@@ -266,12 +376,23 @@ def train_ensemble(
         test_period=test_data.get("tce_period", np.full(len(t_labels), np.nan, dtype=np.float32)),
     )
     logger.info(
-        "Ensemble complete (%s) | T=%.3f | Val PR-AUC=%.4f | Test PR-AUC=%.4f | Test ROC-AUC=%.4f",
+        "Ensemble complete (%s) | cal=%s (T=%.3f, b=%.3f) | thr*=%.3f | "
+        "Test PR-AUC=%.4f | ROC-AUC=%.4f | F1@0.5=%.4f | F1@thr*=%.4f | "
+        "ECE=%.4f (uncal %.4f) | Brier=%.4f (uncal %.4f) | counts=%s",
         cfg["model"]["name"],
+        cal_method,
         temperature,
-        meta["val_pr_auc"],
+        cal_bias,
+        val_optimal_threshold,
         meta["test_pr_auc"],
         meta["test_roc_auc"],
+        meta["test_f1_at_05"],
+        meta["test_f1_val_tuned"],
+        test_cal_summary["ece_cal"],
+        test_cal_summary["ece_uncal"],
+        test_cal_summary["brier_cal"],
+        test_cal_summary["brier_uncal"],
+        test_class_counts,
     )
     return meta
 
@@ -285,7 +406,15 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--ensemble-size", type=int, default=None)
     parser.add_argument("--checkpoint-dir", default=None)
+    parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--use-pos-weight", choices=["true", "false"], default=None)
+    parser.add_argument("--pos-weight-scale", type=float, default=None)
+    parser.add_argument("--min-epochs", type=int, default=None)
+    parser.add_argument("--warmup-epochs", type=int, default=None)
+    parser.add_argument("--lr-schedule", choices=["cosine", "plateau"], default=None)
+    parser.add_argument("--calibration", choices=["auto", "temperature", "platt"], default=None)
     args = parser.parse_args()
+    pw_override = None if args.use_pos_weight is None else (args.use_pos_weight == "true")
     train_ensemble(
         config_path=args.config,
         h5_path=args.h5_path,
@@ -293,6 +422,13 @@ def main() -> None:
         epochs_override=args.epochs,
         ensemble_size_override=args.ensemble_size,
         checkpoint_dir_override=args.checkpoint_dir,
+        lr_override=args.lr,
+        use_pos_weight_override=pw_override,
+        pos_weight_scale_override=args.pos_weight_scale,
+        min_epochs_override=args.min_epochs,
+        warmup_epochs_override=args.warmup_epochs,
+        lr_schedule_override=args.lr_schedule,
+        calibration_override=args.calibration,
     )
 
 
