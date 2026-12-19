@@ -224,7 +224,7 @@ export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps)
               Grad-CAM
             </button>
 
-            {bundle.cache_key && onRefold && (
+            {onRefold && (
               <button
                 type="button"
                 onClick={() => setShowRefold((v) => !v)}
@@ -270,7 +270,7 @@ export function PrimaryPlots({ bundle, onRefold, refolding }: PrimaryPlotsProps)
         )}
 
         {/* Collapsible Re-Fold Bar */}
-        {showRefold && bundle.cache_key && onRefold && (
+        {showRefold && onRefold && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
