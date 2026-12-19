@@ -67,28 +67,6 @@ cd ..
 
 ---
 
-## Deployment Guide
-
-### Stage 1 — Render (Recommended First)
-This repository ships a ready-to-deploy **[`render.yaml`](render.yaml)** Blueprint:
-1. Push your latest commits to GitHub (`Ghostofzenin08/HollowSpace`).
-2. In the **Render Dashboard**, choose **New → Blueprint** and connect `Ghostofzenin08/HollowSpace`.
-3. Render automatically provisions two free services:
-   - **`hollowspace-api`** (Docker Web Service running FastAPI + ONNX Runtime with `/api/v1/health` check).
-   - **`hollowspace-web`** (Free Global CDN Static Site built from `frontend/` automatically wired to `hollowspace-api` via `NEXT_PUBLIC_API_URL`).
-
-### Stage 2 — HuggingFace Spaces (Single-Container Docker)
-Use **[`Dockerfile.hf`](Dockerfile.hf)** to deploy both the Next.js UI and FastAPI/ONNX API in a single HuggingFace Docker Space on port `7860`:
-1. Create a new HuggingFace Space → SDK: **Docker (Blank)**.
-2. Copy/rename `Dockerfile.hf` → `Dockerfile` (or sync the repo with `app_port: 7860` in the Space `README.md` YAML header).
-
----
-
-## Scaling Model Training to Full 15,737 Kepler DR24 + TESS Catalog
-To close the training-scale gap against NASA ExoMiner++ on a free T4 GPU and export updated ONNX weights, run **[`notebooks/03_train_kepler_tess_v2.ipynb`](notebooks/03_train_kepler_tess_v2.ipynb)** in Google Colab or Kaggle.
-
----
-
 ## License
 
 Released under the [MIT License](LICENSE) © 2026 Ghostofzenin08.
