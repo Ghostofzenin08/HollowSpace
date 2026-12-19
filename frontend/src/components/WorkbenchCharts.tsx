@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Flame, RefreshCw, Sparkles } from "lucide-react";
 import PlotlyChart from "./PlotlyChart";
 import type { AnalysisBundle, PixelDiagnostic } from "@/lib/api";
@@ -133,6 +133,150 @@ export default function WorkbenchCharts({
     [bundle.views.odd_view, bundle.views.even_view, bundle.views.secondary_view, phaseLocal]
   );
 
+  const globalLayout = useMemo(
+    () => ({
+      xaxis: { title: "Orbital Phase (Fraction of Period)", range: [-0.5, 0.5] },
+      yaxis: { title: "Normalized Flux" },
+      showlegend: false,
+    }),
+    []
+  );
+
+  const localLayout = useMemo(
+    () => ({
+      xaxis: { title: "Offset from Transit Center (Durations)" },
+      yaxis: { title: "Normalized Flux" },
+      showlegend: false,
+    }),
+    []
+  );
+
+  const oddEvenLayout = useMemo(
+    () => ({
+      xaxis: { title: "Offset from Center (Durations)" },
+      yaxis: { title: "Flux (Primary Scale)" },
+      legend: { orientation: "h", y: 1.12, x: 0 },
+    }),
+    []
+  );
+
+  const timelineTraces = useMemo(() => {
+    if (!bundle.timeline?.detrended_time?.length) return [];
+    return [
+      {
+        type: "scattergl",
+        mode: "markers",
+        name: "Detrended Flux",
+        x: bundle.timeline.detrended_time,
+        y: bundle.timeline.detrended_flux,
+        marker: { size: 2.6, color: "#34d399", opacity: 0.75 },
+      },
+    ];
+  }, [bundle.timeline]);
+
+  const timelineLayout = useMemo(
+    () => ({
+      xaxis: { title: "Time (BKJD / BTJD days)" },
+      yaxis: { title: "Relative Flux" },
+      showlegend: false,
+    }),
+    []
+  );
+
+  const periodogramTraces = useMemo(() => {
+    if (!bundle.periodogram?.periods?.length) return [];
+    return [
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Transit SNR Power",
+        x: bundle.periodogram.periods,
+        y: bundle.periodogram.powers,
+        line: { color: "#a855f7", width: 1.4 },
+        fill: "tozeroy",
+        fillcolor: "rgba(168, 85, 247, 0.14)",
+      },
+    ];
+  }, [bundle.periodogram]);
+
+  const periodogramLayout = useMemo(
+    () => ({
+      xaxis: { title: "Trial Orbital Period (days)", type: "log" },
+      yaxis: { title: "BLS Power (SNR)" },
+      showlegend: false,
+    }),
+    []
+  );
+
+  const diagnosticsTraces = useMemo(() => {
+    if (!bundle.diagnostics) return [];
+    if (bundle.diagnostics.has_centroids) {
+      return [
+        {
+          type: "scatter",
+          mode: "lines",
+          name: "ΔCentroid X (σ)",
+          x: phaseLocal,
+          y: bundle.diagnostics.centroid_x,
+          line: { color: "#22d3ee", width: 1.5 },
+        },
+        {
+          type: "scatter",
+          mode: "lines",
+          name: "ΔCentroid Y (σ)",
+          x: phaseLocal,
+          y: bundle.diagnostics.centroid_y,
+          line: { color: "#f472b6", width: 1.5 },
+        },
+      ];
+    }
+    return [
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Baseline Stellar Trend",
+        x: bundle.diagnostics.flux_trend.map((_, i) => i),
+        y: bundle.diagnostics.flux_trend,
+        line: { color: "#fbbf24", width: 1.6 },
+      },
+    ];
+  }, [bundle.diagnostics, phaseLocal]);
+
+  const diagnosticsLayout = useMemo(
+    () => ({
+      xaxis: {
+        title: bundle.diagnostics?.has_centroids
+          ? "Offset from Transit Center (Durations)"
+          : "Normalized Baseline Bin",
+      },
+      yaxis: {
+        title: bundle.diagnostics?.has_centroids ? "Shift (σ)" : "Normalized Trend (z)",
+      },
+      legend: { orientation: "h", y: 1.12, x: 0 },
+    }),
+    [bundle.diagnostics?.has_centroids]
+  );
+
+  const pixelTraces = useMemo(() => {
+    if (!pixelDiag) return [];
+    return [
+      {
+        type: "heatmap",
+        z: pixelDiag.diff_image,
+        colorscale: "Inferno",
+        colorbar: { title: "ΔFlux" },
+      },
+    ];
+  }, [pixelDiag]);
+
+  const pixelLayout = useMemo(
+    () => ({
+      xaxis: { title: "Detector Column (px)" },
+      yaxis: { title: "Detector Row (px)", scaleanchor: "x" },
+    }),
+    []
+  );
+
   const handleManualRefold = () => {
     if (!onRefold) return;
     const p = parseFloat(periodInput);
@@ -142,6 +286,16 @@ export default function WorkbenchCharts({
       onRefold(p, t0, d);
     }
   };
+
+  const handlePeriodogramClick = useCallback(
+    (clickedPeriod: number) => {
+      if (onRefold && clickedPeriod > 0.1) {
+        setPeriodInput(clickedPeriod.toFixed(5));
+        onRefold(clickedPeriod, bundle.ephemeris.t0, bundle.ephemeris.duration_hours);
+      }
+    },
+    [onRefold, bundle.ephemeris.t0, bundle.ephemeris.duration_hours]
+  );
 
   return (
     <div className="space-y-4">
@@ -183,7 +337,13 @@ export default function WorkbenchCharts({
             )}
 
             {bundle.cache_key && onRefold && (
-              <div className="flex flex-wrap items-end gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!refolding) handleManualRefold();
+                }}
+                className="flex flex-wrap items-end gap-2"
+              >
                 <div>
                   <label className="block text-[10px] uppercase text-slate-400">Period (d)</label>
                   <input
@@ -215,14 +375,14 @@ export default function WorkbenchCharts({
                   />
                 </div>
                 <button
-                  onClick={handleManualRefold}
+                  type="submit"
                   disabled={refolding}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${refolding ? "animate-spin" : ""}`} />
                   {refolding ? "Re-Folding..." : "Re-Fold & Score"}
                 </button>
-              </div>
+              </form>
             )}
           </div>
         </div>
@@ -246,15 +406,7 @@ export default function WorkbenchCharts({
             1D Grad-CAM {showGradCam ? "ON" : "OFF"}
           </button>
         </div>
-        <PlotlyChart
-          data={globalTraces}
-          layout={{
-            xaxis: { title: "Orbital Phase (Fraction of Period)", range: [-0.5, 0.5] },
-            yaxis: { title: "Normalized Flux" },
-            showlegend: false,
-          }}
-          height={290}
-        />
+        <PlotlyChart data={globalTraces} layout={globalLayout} height={290} />
       </div>
 
       {/* Local Transit + Odd/Even/Secondary */}
@@ -263,63 +415,30 @@ export default function WorkbenchCharts({
           <h3 className="mb-1 text-sm font-semibold text-slate-200">
             Local Primary Transit (±4 Durations) + 1D Grad-CAM
           </h3>
-          <PlotlyChart
-            data={localTraces}
-            layout={{
-              xaxis: { title: "Offset from Transit Center (Durations)" },
-              yaxis: { title: "Normalized Flux" },
-              showlegend: false,
-            }}
-            height={280}
-          />
+          <PlotlyChart data={localTraces} layout={localLayout} height={280} />
         </div>
 
         <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
           <h3 className="mb-1 text-sm font-semibold text-slate-200">
             Eclipsing Binary Check (Odd vs. Even & Secondary Phase 0.5)
           </h3>
-          <PlotlyChart
-            data={oddEvenTraces}
-            layout={{
-              xaxis: { title: "Offset from Center (Durations)" },
-              yaxis: { title: "Flux (Primary Scale)" },
-              legend: { orientation: "h", y: 1.12, x: 0 },
-            }}
-            height={280}
-          />
+          <PlotlyChart data={oddEvenTraces} layout={oddEvenLayout} height={280} />
         </div>
       </div>
 
       {/* Interactive Timeline (WebGL) & Clickable BLS Periodogram */}
       {(bundle.timeline?.detrended_time?.length || bundle.periodogram?.periods?.length) && (
         <div className="grid gap-4 lg:grid-cols-2">
-          {bundle.timeline && bundle.timeline.detrended_time.length > 0 && (
+          {timelineTraces.length > 0 && (
             <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
               <h3 className="mb-1 text-sm font-semibold text-slate-200">
                 WebGL Detrended Light Curve Timeline (Zoom & Pan at 60 FPS)
               </h3>
-              <PlotlyChart
-                data={[
-                  {
-                    type: "scattergl",
-                    mode: "markers",
-                    name: "Detrended Flux",
-                    x: bundle.timeline.detrended_time,
-                    y: bundle.timeline.detrended_flux,
-                    marker: { size: 2.6, color: "#34d399", opacity: 0.75 },
-                  },
-                ]}
-                layout={{
-                  xaxis: { title: "Time (BKJD / BTJD days)" },
-                  yaxis: { title: "Relative Flux" },
-                  showlegend: false,
-                }}
-                height={270}
-              />
+              <PlotlyChart data={timelineTraces} layout={timelineLayout} height={270} />
             </div>
           )}
 
-          {bundle.periodogram && bundle.periodogram.periods.length > 0 && (
+          {periodogramTraces.length > 0 && (
             <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
               <div className="mb-1 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-200">
@@ -328,30 +447,10 @@ export default function WorkbenchCharts({
                 <span className="font-mono text-[10px] text-sky-300">interactive</span>
               </div>
               <PlotlyChart
-                data={[
-                  {
-                    type: "scatter",
-                    mode: "lines",
-                    name: "Transit SNR Power",
-                    x: bundle.periodogram.periods,
-                    y: bundle.periodogram.powers,
-                    line: { color: "#a855f7", width: 1.4 },
-                    fill: "tozeroy",
-                    fillcolor: "rgba(168, 85, 247, 0.14)",
-                  },
-                ]}
-                layout={{
-                  xaxis: { title: "Trial Orbital Period (days)", type: "log" },
-                  yaxis: { title: "BLS Power (SNR)" },
-                  showlegend: false,
-                }}
+                data={periodogramTraces}
+                layout={periodogramLayout}
                 height={270}
-                onPointClick={(clickedPeriod) => {
-                  if (onRefold && clickedPeriod > 0.1) {
-                    setPeriodInput(clickedPeriod.toFixed(5));
-                    onRefold(clickedPeriod, bundle.ephemeris.t0, bundle.ephemeris.duration_hours);
-                  }
-                }}
+                onPointClick={handlePeriodogramClick}
               />
             </div>
           )}
@@ -368,51 +467,7 @@ export default function WorkbenchCharts({
                   ? "Phase-Folded Centroid Offset (Background EB Check)"
                   : "Pre-Detrending Stellar Flux Trend (ExoMiner++ Channel)"}
               </h3>
-              <PlotlyChart
-                data={
-                  bundle.diagnostics.has_centroids
-                    ? [
-                        {
-                          type: "scatter",
-                          mode: "lines",
-                          name: "ΔCentroid X (σ)",
-                          x: phaseLocal,
-                          y: bundle.diagnostics.centroid_x,
-                          line: { color: "#22d3ee", width: 1.5 },
-                        },
-                        {
-                          type: "scatter",
-                          mode: "lines",
-                          name: "ΔCentroid Y (σ)",
-                          x: phaseLocal,
-                          y: bundle.diagnostics.centroid_y,
-                          line: { color: "#f472b6", width: 1.5 },
-                        },
-                      ]
-                    : [
-                        {
-                          type: "scatter",
-                          mode: "lines",
-                          name: "Baseline Stellar Trend",
-                          x: bundle.diagnostics.flux_trend.map((_, i) => i),
-                          y: bundle.diagnostics.flux_trend,
-                          line: { color: "#fbbf24", width: 1.6 },
-                        },
-                      ]
-                }
-                layout={{
-                  xaxis: {
-                    title: bundle.diagnostics.has_centroids
-                      ? "Offset from Transit Center (Durations)"
-                      : "Normalized Baseline Bin",
-                  },
-                  yaxis: {
-                    title: bundle.diagnostics.has_centroids ? "Shift (σ)" : "Normalized Trend (z)",
-                  },
-                  legend: { orientation: "h", y: 1.12, x: 0 },
-                }}
-                height={260}
-              />
+              <PlotlyChart data={diagnosticsTraces} layout={diagnosticsLayout} height={260} />
             </div>
           )}
 
@@ -427,21 +482,7 @@ export default function WorkbenchCharts({
                 </span>
               </div>
               <p className="mb-2 text-xs text-slate-400">{pixelDiag.verdict}</p>
-              <PlotlyChart
-                data={[
-                  {
-                    type: "heatmap",
-                    z: pixelDiag.diff_image,
-                    colorscale: "Inferno",
-                    colorbar: { title: "ΔFlux" },
-                  },
-                ]}
-                layout={{
-                  xaxis: { title: "Detector Column (px)" },
-                  yaxis: { title: "Detector Row (px)", scaleanchor: "x" },
-                }}
-                height={250}
-              />
+              <PlotlyChart data={pixelTraces} layout={pixelLayout} height={250} />
             </div>
           )}
         </div>
