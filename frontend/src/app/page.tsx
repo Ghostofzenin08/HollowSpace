@@ -2,19 +2,20 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Activity,
   BarChart3,
+  ChevronDown,
   Compass,
   Orbit,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Telescope,
   Upload,
 } from "lucide-react";
 import BenchmarksPanel from "@/components/BenchmarksPanel";
 import ExplorePanel from "@/components/ExplorePanel";
 import ScorecardPanel from "@/components/ScorecardPanel";
-import WorkbenchCharts from "@/components/WorkbenchCharts";
+import { DiagnosticPlots, PrimaryPlots } from "@/components/WorkbenchCharts";
 import {
   analyzeStarStream,
   DEFAULT_PRESETS,
@@ -33,9 +34,16 @@ import {
   type UnkCandidateItem,
 } from "@/lib/api";
 
-const UI_STATE_KEY = "hollowspace_ui_v2";
-const BUNDLE_STATE_KEY = "hollowspace_bundle_v2";
-const PRESETS_STATE_KEY = "hollowspace_presets_v2";
+const UI_STATE_KEY = "hollowspace_ui_v3";
+const BUNDLE_STATE_KEY = "hollowspace_bundle_v3";
+const PRESETS_STATE_KEY = "hollowspace_presets_v3";
+
+const PRESET_CHIP_LABELS: Record<string, { name: string; tag: string }> = {
+  kepler_90i: { name: "Kepler-90i", tag: "Planet" },
+  kepler_10b: { name: "Kepler-10b", tag: "Planet" },
+  eb_2973509: { name: "KIC 2973509", tag: "Binary" },
+  toi_700: { name: "TOI-700", tag: "TESS" },
+};
 
 export default function HomePage() {
   const [nav, setNav] = useState<"workbench" | "explore" | "benchmarks">("workbench");
@@ -45,7 +53,7 @@ export default function HomePage() {
   const [apiStatus, setApiStatus] = useState<"connecting" | "online" | "offline">("connecting");
   const [presets, setPresets] = useState<PresetTarget[]>(DEFAULT_PRESETS);
 
-  // Search form state
+  // Search form & expandable parameters drawer
   const [targetInput, setTargetInput] = useState("KIC 11442793");
   const [mission, setMission] = useState<"auto" | "kepler" | "tess">("auto");
   const [mode, setMode] = useState<"blind" | "manual">("blind");
@@ -53,6 +61,8 @@ export default function HomePage() {
   const [manualPeriod, setManualPeriod] = useState("14.44912");
   const [manualT0, setManualT0] = useState("2.2");
   const [manualDur, setManualDur] = useState("2.70408");
+  const [paramsOpen, setParamsOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
   // Active analysis & progress state
   const [bundle, setBundle] = useState<AnalysisBundle | null>(null);
@@ -227,7 +237,7 @@ export default function HomePage() {
     setPixelDiag(null);
     setBusy(true);
     setNav("workbench");
-    setProgress({ step: "starting", pct: 5, message: "Connecting to HollowSpace SSE pipeline..." });
+    setProgress({ step: "starting", pct: 5, message: "Starting inference pipeline..." });
 
     const reqTarget = opts?.target ?? targetInput;
     const reqMission = opts?.mission ?? mission;
@@ -291,7 +301,7 @@ export default function HomePage() {
     setError(null);
     setPixelDiag(null);
     setBusy(true);
-    setProgress({ step: "upload", pct: 45, message: `Parsing ${file.name} and running blind BLS search...` });
+    setProgress({ step: "upload", pct: 45, message: `Parsing ${file.name} and running BLS search...` });
     try {
       const res = await uploadLightCurve(file);
       setBundle(res);
@@ -312,7 +322,6 @@ export default function HomePage() {
     setError(null);
     try {
       const updated = await refoldStar(bundle.cache_key, period, t0, durationHours);
-      // Preserve periodogram and candidates from the original blind search
       setBundle({
         ...updated,
         candidates: bundle.candidates,
@@ -400,225 +409,328 @@ export default function HomePage() {
     });
   };
 
+  const missionSummary = mission === "auto" ? "Auto" : mission === "kepler" ? "Kepler" : "TESS";
+  const modeSummary = mode === "manual" ? "Manual" : searchMethod.toUpperCase();
+
   return (
-    <div className="min-h-screen pb-16">
-      {/* Top Navigation Shell */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#060913]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-purple-500 text-slate-950 shadow-lg shadow-sky-500/20">
-              <Orbit className="h-5 w-5" />
+    <div className="min-h-screen bg-[#0B0D10] pb-16 text-[#E6EAF0]">
+      {/* Top Instrument Header */}
+      <header className="sticky top-0 z-30 border-b border-[#222730] bg-[#0B0D10]">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#222730] bg-[#13161C] text-[#38BDF8]">
+              <Orbit className="h-4 w-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-extrabold tracking-tight text-white">
-                  HollowSpace
-                </span>
-                <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
-                  v2.0
-                </span>
-              </div>
-              <p className="hidden text-[11px] text-slate-400 sm:block">
-                Mission-Agnostic Exoplanet Discovery &amp; Multi-Modal ML Workbench
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold tracking-tight text-[#E6EAF0]">
+                HollowSpace
+              </h1>
+              <p className="truncate text-[11px] text-[#9CA3AF]">
+                Transit detection &amp; vetting for Kepler and TESS light curves.
               </p>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
-            <button
-              onClick={() => setNav("workbench")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                nav === "workbench" ? "bg-sky-500 text-slate-950" : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <Telescope className="h-3.5 w-3.5" />
-              Workbench
-            </button>
-            <button
-              onClick={() => setNav("explore")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                nav === "explore" ? "bg-sky-500 text-slate-950" : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              Catalog &amp; UNK Hunter
-            </button>
-            <button
-              onClick={() => setNav("benchmarks")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                nav === "benchmarks" ? "bg-sky-500 text-slate-950" : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <BarChart3 className="h-3.5 w-3.5" />
-              Benchmarks
-            </button>
-          </nav>
+          <div className="flex items-center gap-2">
+            <nav className="flex items-center gap-0.5 rounded-md border border-[#222730] bg-[#13161C] p-0.5">
+              <button
+                type="button"
+                onClick={() => setNav("workbench")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition ${
+                  nav === "workbench"
+                    ? "bg-[#222730] text-[#E6EAF0]"
+                    : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                }`}
+              >
+                <Telescope className="h-3.5 w-3.5" />
+                Workbench
+              </button>
+              <button
+                type="button"
+                onClick={() => setNav("explore")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition ${
+                  nav === "explore"
+                    ? "bg-[#222730] text-[#E6EAF0]"
+                    : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                }`}
+              >
+                <Compass className="h-3.5 w-3.5" />
+                Catalog
+              </button>
+              <button
+                type="button"
+                onClick={() => setNav("benchmarks")}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition ${
+                  nav === "benchmarks"
+                    ? "bg-[#222730] text-[#E6EAF0]"
+                    : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Benchmarks
+              </button>
+            </nav>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (apiStatus !== "online") loadWarmup(!bundle);
-            }}
-            className="hidden items-center gap-2 rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs md:flex"
-            title={apiStatus === "offline" ? "Retry API connection" : "Backend inference status"}
-          >
-            <Activity
-              className={`h-3.5 w-3.5 ${
-                health
-                  ? "text-emerald-400"
+            <button
+              type="button"
+              onClick={() => {
+                if (apiStatus !== "online") loadWarmup(!bundle);
+              }}
+              className="hidden shrink-0 items-center gap-2 rounded-md border border-[#222730] bg-[#13161C] px-2.5 py-1 text-xs lg:flex"
+              title={apiStatus === "offline" ? "Retry API connection" : "Inference backend status"}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  health
+                    ? "bg-emerald-400"
+                    : apiStatus === "connecting"
+                      ? "animate-pulse bg-[#38BDF8]"
+                      : "bg-rose-400"
+                }`}
+              />
+              <span className="font-mono tabular-nums text-[11px] text-[#9CA3AF]">
+                {health
+                  ? `${health.inference_engine === "onnxruntime" ? "ONNX" : health.inference_engine.toUpperCase()} · ${health.n_ensemble_members}x`
                   : apiStatus === "connecting"
-                    ? "animate-pulse text-sky-400"
-                    : "text-rose-400"
-              }`}
-            />
-            <span className="font-mono text-[11px] text-slate-300">
-              {health
-                ? `${health.inference_engine.toUpperCase()} • ${health.n_ensemble_members}x Ensemble`
-                : apiStatus === "connecting"
-                  ? "Connecting API..."
-                  : "API Offline • Retry"}
-            </span>
-          </button>
+                    ? "Connecting..."
+                    : "Offline · Retry"}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 pt-6 sm:px-6">
+      <main className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6">
         {nav === "workbench" && (
           <>
-            {/* Omnibox Search + Upload + Presets */}
-            <section className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-5 shadow-xl">
-              <div className="grid gap-4 lg:grid-cols-12">
-                <div className="space-y-3 lg:col-span-8">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!busy) runLiveAnalysis();
-                    }}
-                    className="space-y-3"
-                  >
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <div className="relative flex-1">
-                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-                        <input
-                          type="text"
-                          value={targetInput}
-                          onChange={(e) => setTargetInput(e.target.value)}
-                          placeholder="Enter Star Name, KIC ID, or TIC ID (e.g. Kepler-90, TIC 150428135)..."
-                          className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-                        />
+            {/* Search Bar / Presets + Expandable Search Parameters Drawer */}
+            <section
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) handleUpload(f);
+              }}
+              className={`rounded-lg border bg-[#13161C] p-4 transition ${
+                dragActive ? "border-[#38BDF8]" : "border-[#222730]"
+              }`}
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!busy) runLiveAnalysis();
+                }}
+                className="flex flex-col gap-2 sm:flex-row"
+              >
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#6B7280]" />
+                  <input
+                    type="text"
+                    value={targetInput}
+                    onChange={(e) => setTargetInput(e.target.value)}
+                    placeholder="Star, KIC, or TIC (e.g. Kepler-90, TIC 150428135)"
+                    className="w-full rounded-md border border-[#222730] bg-[#0B0D10] py-2 pl-9 pr-3 text-sm text-[#E6EAF0] placeholder:text-[#6B7280] focus:border-[#38BDF8] focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  aria-expanded={paramsOpen}
+                  onClick={() => setParamsOpen((v) => !v)}
+                  className={`inline-flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs font-medium transition ${
+                    paramsOpen
+                      ? "border-[#38BDF8]/60 bg-[#0B0D10] text-[#E6EAF0]"
+                      : "border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:border-[#38BDF8]/40 hover:text-[#E6EAF0]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    <span>Search Parameters</span>
+                  </span>
+                  <span className="font-mono tabular-nums text-[11px] text-[#6B7280]">
+                    {missionSummary} · {modeSummary}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[#6B7280] transition-transform ${
+                      paramsOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-md bg-[#38BDF8] px-4 py-2 text-xs font-semibold text-[#0B0D10] transition hover:bg-[#60CAFA] disabled:opacity-50"
+                >
+                  {busy ? "Scanning..." : "Scan"}
+                </button>
+              </form>
+
+              {/* Expandable Search Parameters Drawer */}
+              {paramsOpen && (
+                <div className="mt-3 rounded-md border border-[#222730] bg-[#0B0D10] p-3.5">
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                        Mission
                       </div>
-                      <select
-                        value={mission}
-                        onChange={(e) => setMission(e.target.value as any)}
-                        className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-sky-500 focus:outline-none"
-                      >
-                        <option value="auto">Auto Mission</option>
-                        <option value="kepler">NASA Kepler</option>
-                        <option value="tess">NASA TESS (2-min)</option>
-                      </select>
-                      <select
-                        value={mode}
-                        onChange={(e) => setMode(e.target.value as any)}
-                        className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-sky-500 focus:outline-none"
-                      >
-                        <option value="blind">Blind Search (No Ephemeris)</option>
-                        <option value="manual">Manual Ephemeris</option>
-                      </select>
-                      <button
-                        type="submit"
-                        disabled={busy}
-                        className="rounded-xl bg-gradient-to-r from-sky-400 to-indigo-400 px-5 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:brightness-110 disabled:opacity-50"
-                      >
-                        {busy ? "Scanning..." : "Scan Star"}
-                      </button>
+                      <div className="inline-flex w-full rounded-md border border-[#222730] bg-[#13161C] p-0.5 sm:w-auto">
+                        {(
+                          [
+                            { id: "auto", label: "Auto Mission" },
+                            { id: "kepler", label: "Kepler" },
+                            { id: "tess", label: "TESS" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setMission(opt.id)}
+                            className={`flex-1 rounded px-3 py-1 text-xs font-medium transition sm:flex-initial ${
+                              mission === opt.id
+                                ? "bg-[#222730] text-[#E6EAF0]"
+                                : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
-                    {mode === "manual" ? (
-                      <div className="grid grid-cols-3 gap-2">
-                        <div>
-                          <label className="text-[10px] uppercase text-slate-400">Period (days)</label>
-                          <input
-                            value={manualPeriod}
-                            onChange={(e) => setManualPeriod(e.target.value)}
-                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] uppercase text-slate-400">Epoch t0 (BKJD/BTJD)</label>
-                          <input
-                            value={manualT0}
-                            onChange={(e) => setManualT0(e.target.value)}
-                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] uppercase text-slate-400">Duration (hours)</label>
-                          <input
-                            value={manualDur}
-                            onChange={(e) => setManualDur(e.target.value)}
-                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-                          />
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                        Ephemeris Mode
+                      </div>
+                      <div className="inline-flex w-full rounded-md border border-[#222730] bg-[#13161C] p-0.5 sm:w-auto">
+                        {(
+                          [
+                            { id: "blind", label: "Blind Search" },
+                            { id: "manual", label: "Manual Ephemeris" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setMode(opt.id)}
+                            className={`flex-1 rounded px-3 py-1 text-xs font-medium transition sm:flex-initial ${
+                              mode === opt.id
+                                ? "bg-[#222730] text-[#E6EAF0]"
+                                : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 border-t border-[#222730] pt-3">
+                    {mode === "blind" ? (
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                          Periodogram
+                        </span>
+                        <div className="inline-flex rounded-md border border-[#222730] bg-[#13161C] p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setSearchMethod("bls")}
+                            className={`rounded px-3 py-1 font-mono text-xs transition ${
+                              searchMethod === "bls"
+                                ? "bg-[#222730] text-[#38BDF8]"
+                                : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                            }`}
+                          >
+                            BLS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSearchMethod("tls")}
+                            className={`rounded px-3 py-1 font-mono text-xs transition ${
+                              searchMethod === "tls"
+                                ? "bg-[#222730] text-[#38BDF8]"
+                                : "text-[#9CA3AF] hover:text-[#E6EAF0]"
+                            }`}
+                          >
+                            TLS
+                          </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="flex items-center gap-3 text-xs text-slate-400">
-                        <span>Periodogram Engine:</span>
-                        <button
-                          type="button"
-                          onClick={() => setSearchMethod("bls")}
-                          className={`rounded-md px-2 py-0.5 font-mono ${
-                            searchMethod === "bls"
-                              ? "bg-sky-500/20 text-sky-300"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Astropy BLS (Fast)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSearchMethod("tls")}
-                          className={`rounded-md px-2 py-0.5 font-mono ${
-                            searchMethod === "tls"
-                              ? "bg-purple-500/20 text-purple-300"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Transit Least Squares (TLS)
-                        </button>
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div>
+                          <label className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                            Period (days)
+                          </label>
+                          <input
+                            value={manualPeriod}
+                            onChange={(e) => setManualPeriod(e.target.value)}
+                            className="mt-1 w-full rounded border border-[#222730] bg-[#13161C] px-2.5 py-1.5 font-mono tabular-nums text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                            Epoch t0 (BKJD/BTJD)
+                          </label>
+                          <input
+                            value={manualT0}
+                            onChange={(e) => setManualT0(e.target.value)}
+                            className="mt-1 w-full rounded border border-[#222730] bg-[#13161C] px-2.5 py-1.5 font-mono tabular-nums text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                            Duration (hours)
+                          </label>
+                          <input
+                            value={manualDur}
+                            onChange={(e) => setManualDur(e.target.value)}
+                            className="mt-1 w-full rounded border border-[#222730] bg-[#13161C] px-2.5 py-1.5 font-mono tabular-nums text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+                          />
+                        </div>
                       </div>
                     )}
-                  </form>
+                  </div>
+                </div>
+              )}
 
-                  {/* Curated Presets */}
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {presets.map((p) => (
+              {/* Presets + Compact Light Curve Upload */}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {presets.map((p) => {
+                    const normalized = PRESET_CHIP_LABELS[p.id];
+                    const label = normalized?.name ?? p.name;
+                    const tag = normalized?.tag ?? p.badge;
+                    const isActive = bundle?.target_id === p.target;
+                    return (
                       <button
                         type="button"
                         key={p.id}
                         disabled={busy}
                         onClick={() => handlePresetClick(p)}
-                        className="group rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-left transition hover:border-sky-500/50"
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition disabled:opacity-50 ${
+                          isActive
+                            ? "border-[#38BDF8]/60 bg-[#18202B] text-[#E6EAF0]"
+                            : "border-[#222730] bg-[#0B0D10] text-[#E6EAF0] hover:border-[#38BDF8]/50"
+                        }`}
                       >
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200 group-hover:text-sky-300">
-                          <span>{p.name}</span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                            {p.badge}
-                          </span>
-                        </div>
+                        <span className="font-medium">{label}</span>
+                        <span className="text-[#6B7280]">·</span>
+                        <span className="text-[#9CA3AF]">{tag}</span>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
 
-                {/* Drag-and-Drop Custom CSV/FITS Lab */}
-                <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-4 text-center transition hover:border-sky-400/70 hover:bg-slate-900/70 lg:col-span-4">
-                  <Upload className="h-6 w-6 text-sky-400" />
-                  <span className="mt-2 text-xs font-semibold text-slate-200">
-                    Upload Custom Light Curve (.csv / .fits)
-                  </span>
-                  <span className="mt-1 text-[11px] text-slate-400">
-                    Kepler, TESS, or PLATO-ready photometry — automatic blind BLS + ONNX vetting
-                  </span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#222730] bg-[#0B0D10] px-2.5 py-1 text-xs text-[#9CA3AF] transition hover:border-[#38BDF8]/50 hover:text-[#E6EAF0]">
+                  <Upload className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <span>Upload .csv / .fits</span>
                   <input
                     type="file"
                     accept=".csv,.tsv,.fits,.fit"
@@ -633,14 +745,14 @@ export default function HomePage() {
 
               {/* Live SSE Progress Bar */}
               {progress && (
-                <div className="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
-                  <div className="flex items-center justify-between text-xs text-sky-200">
-                    <span className="font-mono">{progress.message}</span>
-                    <span className="font-mono font-bold">{progress.pct}%</span>
+                <div className="mt-3 rounded-md border border-[#222730] bg-[#0B0D10] p-2.5">
+                  <div className="flex items-center justify-between font-mono tabular-nums text-xs text-[#E6EAF0]">
+                    <span>{progress.message}</span>
+                    <span className="text-[#38BDF8]">{progress.pct}%</span>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+                  <div className="mt-2 h-1 w-full overflow-hidden rounded-sm bg-[#1C212A]">
                     <div
-                      className="h-full bg-gradient-to-r from-sky-400 to-purple-400 transition-all duration-300"
+                      className="h-full bg-[#38BDF8] transition-all duration-300"
                       style={{ width: `${progress.pct}%` }}
                     />
                   </div>
@@ -648,15 +760,20 @@ export default function HomePage() {
               )}
 
               {error && (
-                <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+                <div className="mt-3 rounded-md border border-rose-500/35 bg-rose-500/10 p-2.5 text-xs text-rose-300">
                   {error}
                 </div>
               )}
             </section>
 
-            {/* Scorecard + Interactive WebGL Plots */}
+            {/* Primary Focus Flow: Light Curve & Folded Transit Plot -> Verdict & Diagnostics */}
             {bundle ? (
               <>
+                <PrimaryPlots
+                  bundle={bundle}
+                  onRefold={bundle.cache_key ? handleRefold : undefined}
+                  refolding={refolding}
+                />
                 <ScorecardPanel
                   bundle={bundle}
                   onDownloadPdf={handleDownloadPdf}
@@ -664,29 +781,26 @@ export default function HomePage() {
                   loadingPixel={loadingPixel}
                   loadingPdf={loadingPdf}
                 />
-                <WorkbenchCharts
-                  bundle={bundle}
-                  pixelDiag={pixelDiag}
-                  onRefold={bundle.cache_key ? handleRefold : undefined}
-                  refolding={refolding}
-                />
+                <DiagnosticPlots bundle={bundle} pixelDiag={pixelDiag} />
               </>
             ) : initializingBundle ? (
-              <div className="space-y-4 rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-6">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>Restoring observatory session &amp; warming ONNX ensemble...</span>
-                  <span className="font-mono text-sky-300">Ready shortly</span>
+              <div className="space-y-4 rounded-lg border border-[#222730] bg-[#13161C] p-5">
+                <div className="flex items-center gap-2.5 text-xs text-[#9CA3AF]">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#38BDF8]" />
+                  <span className="font-mono">
+                    Starting inference server (~30s on cold start)...
+                  </span>
                 </div>
-                <div className="h-28 w-full animate-pulse rounded-xl bg-slate-800/55" />
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <div className="h-56 animate-pulse rounded-xl bg-slate-800/45" />
-                  <div className="h-56 animate-pulse rounded-xl bg-slate-800/45" />
+                  <div className="h-64 animate-pulse rounded border border-[#222730] bg-[#0B0D10]" />
+                  <div className="h-64 animate-pulse rounded border border-[#222730] bg-[#0B0D10]" />
                 </div>
+                <div className="h-32 w-full animate-pulse rounded border border-[#222730] bg-[#0B0D10]" />
               </div>
             ) : initError ? (
-              <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-[#0d1424]/70 p-10 text-center text-sm text-slate-300">
+              <div className="flex flex-col items-center gap-3 rounded-lg border border-[#222730] bg-[#13161C] p-10 text-center text-xs text-[#9CA3AF]">
                 <p>
-                  Could not preload a held-out sample (Render free-tier instances can take ~30s to wake from sleep), or select any preset above to run a live scan.
+                  Server waking (~30s on cold start). Retry or pick a preset.
                 </p>
                 <button
                   type="button"
@@ -694,15 +808,15 @@ export default function HomePage() {
                     setInitializingBundle(true);
                     loadWarmup(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#222730] bg-[#0B0D10] px-3.5 py-1.5 text-xs font-medium text-[#E6EAF0] transition hover:border-[#38BDF8]/60"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Retry Sample Load
+                  <RefreshCw className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  Retry
                 </button>
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-800 bg-[#0d1424]/70 p-12 text-center text-sm text-slate-400">
-                Select a preset star above, run a blind search on any KIC/TIC target, or upload a light curve to begin.
+              <div className="rounded-lg border border-[#222730] bg-[#13161C] p-12 text-center text-xs text-[#9CA3AF]">
+                Select a preset target, search by star ID, or upload a light curve.
               </div>
             )}
           </>
