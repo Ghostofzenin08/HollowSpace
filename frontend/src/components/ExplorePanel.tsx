@@ -75,7 +75,7 @@ export default function ExplorePanel({
           })
           .catch((err) => {
             if (err?.name !== "AbortError") {
-              setError(err?.message || "Failed to load held-out test catalog.");
+              setError(err?.message || "Failed to load DR24 test catalog.");
             }
           })
           .finally(() => {
@@ -99,7 +99,7 @@ export default function ExplorePanel({
           })
           .catch((err) => {
             if (err?.name !== "AbortError") {
-              setError(err?.message || "Failed to load unlabeled DR24 UNK catalog.");
+              setError(err?.message || "Failed to load DR24 UNK catalog.");
             }
           })
           .finally(() => {
@@ -131,29 +131,31 @@ export default function ExplorePanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-[#0d1424]/85 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#222730] bg-[#13161C] p-3.5">
         <div className="flex flex-wrap gap-2">
           <button
+            type="button"
             onClick={() => setSubTab("test")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
               subTab === "test"
-                ? "bg-sky-500 text-slate-950"
-                : "border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+                ? "bg-[#38BDF8] text-[#0B0D10] font-semibold"
+                : "border border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:text-[#E6EAF0]"
             }`}
           >
             <Database className="h-3.5 w-3.5" />
-            Held-Out DR24 Test Set (Zero Leakage)
+            DR24 Test Holdout
           </button>
           <button
+            type="button"
             onClick={() => setSubTab("unk")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
               subTab === "unk"
-                ? "bg-purple-500 text-white"
-                : "border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+                ? "bg-[#38BDF8] text-[#0B0D10] font-semibold"
+                : "border border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:text-[#E6EAF0]"
             }`}
           >
             <Compass className="h-3.5 w-3.5" />
-            Unlabeled DR24 UNK Hunter ({unkTotal.toLocaleString()} Stars)
+            <span className="tabular-nums">DR24 UNK ({unkTotal.toLocaleString()})</span>
           </button>
         </div>
 
@@ -161,12 +163,13 @@ export default function ExplorePanel({
           <div className="flex gap-1.5">
             {["ALL", "PC", "AFP", "NTP"].map((c) => (
               <button
+                type="button"
                 key={c}
                 onClick={() => setClsFilter(c)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                className={`rounded border px-2.5 py-1 font-mono text-xs transition ${
                   clsFilter === c
-                    ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
-                    : "bg-slate-900 text-slate-400 hover:text-slate-200"
+                    ? "border-[#38BDF8]/60 bg-[#18202B] text-[#E6EAF0]"
+                    : "border-[#222730] bg-[#0B0D10] text-[#9CA3AF] hover:text-[#E6EAF0]"
                 }`}
               >
                 {c}
@@ -177,13 +180,12 @@ export default function ExplorePanel({
       </div>
 
       {error && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">
-          <span>
-            {error} (Render free-tier instances can take ~30s to wake from sleep.)
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-300">
+          <span>{error} (Cold start may take ~30s.)</span>
           <button
+            type="button"
             onClick={() => loadCurrentTab(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/25 px-3 py-1.5 font-semibold text-white hover:bg-rose-500/40"
+            className="inline-flex items-center gap-1.5 rounded border border-[#222730] bg-[#0B0D10] px-3 py-1 font-medium text-[#E6EAF0] hover:border-[#38BDF8]/60"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Retry
@@ -191,64 +193,67 @@ export default function ExplorePanel({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#0d1424]/85">
+      <div className="overflow-x-auto rounded-lg border border-[#222730] bg-[#13161C]">
         {loading ? (
-          <div className="space-y-2.5 p-6">
-            <div className="text-xs text-slate-400">Loading NASA DR24 catalog...</div>
+          <div className="space-y-2.5 p-5">
+            <div className="font-mono text-xs text-[#9CA3AF]">
+              Starting inference server (~30s on cold start)...
+            </div>
             {[0, 1, 2, 3, 4].map((row) => (
-              <div key={row} className="h-8 w-full animate-pulse rounded-lg bg-slate-800/60" />
+              <div key={row} className="h-8 w-full animate-pulse rounded bg-[#0B0D10]" />
             ))}
           </div>
         ) : subTab === "test" ? (
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
+            <thead className="border-b border-[#222730] bg-[#0B0D10] text-[11px] uppercase tracking-wider text-[#6B7280]">
               <tr>
-                <th className="px-4 py-3">TCE ID</th>
-                <th className="px-4 py-3">KIC Star</th>
-                <th className="px-4 py-3">NASA Label</th>
-                <th className="px-4 py-3">Period (d)</th>
-                <th className="px-4 py-3">Duration (h)</th>
-                <th className="px-4 py-3">SNR</th>
-                <th className="px-4 py-3 text-right">Action</th>
+                <th className="px-4 py-2.5">TCE ID</th>
+                <th className="px-4 py-2.5">Target</th>
+                <th className="px-4 py-2.5">Label</th>
+                <th className="px-4 py-2.5">Period (d)</th>
+                <th className="px-4 py-2.5">Duration (h)</th>
+                <th className="px-4 py-2.5">SNR</th>
+                <th className="px-4 py-2.5 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
+            <tbody className="divide-y divide-[#222730] font-mono tabular-nums">
               {testItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center font-sans text-slate-400">
-                    No held-out test TCEs loaded yet. Click Retry above if the API was waking up.
+                  <td colSpan={7} className="px-4 py-8 text-center font-sans text-[#9CA3AF]">
+                    No held-out TCEs loaded. Click Retry if the server was waking up.
                   </td>
                 </tr>
               ) : (
                 testItems.map((row) => (
-                  <tr key={row.tce_id} className="transition hover:bg-slate-800/35">
-                    <td className="px-4 py-2.5 text-slate-200">{row.tce_id}</td>
-                    <td className="px-4 py-2.5 text-sky-300">KIC {row.kepid}</td>
+                  <tr key={row.tce_id} className="transition hover:bg-[#181C24]">
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.tce_id}</td>
+                    <td className="px-4 py-2.5 text-[#38BDF8]">KIC {row.kepid}</td>
                     <td className="px-4 py-2.5">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
                           row.av_training_set === "PC"
-                            ? "bg-emerald-500/20 text-emerald-300"
+                            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                             : row.av_training_set === "AFP"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-slate-700 text-slate-300"
+                              ? "border-rose-500/35 bg-rose-500/10 text-rose-300"
+                              : "border-[#222730] bg-[#0B0D10] text-[#9CA3AF]"
                         }`}
                       >
                         {row.av_training_set}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-300">{row.period?.toFixed(3) ?? "—"}</td>
-                    <td className="px-4 py-2.5 text-slate-300">
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.period?.toFixed(3) ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">
                       {row.duration_hours?.toFixed(2) ?? "—"}
                     </td>
-                    <td className="px-4 py-2.5 text-slate-300">{row.snr?.toFixed(1) ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.snr?.toFixed(1) ?? "—"}</td>
                     <td className="px-4 py-2.5 text-right">
                       <button
+                        type="button"
                         onClick={() => handleInspect(row.h5_idx)}
                         disabled={loadingIdx === row.h5_idx}
-                        className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 font-sans text-xs font-semibold text-sky-300 hover:bg-sky-500/30"
+                        className="inline-flex items-center gap-1 rounded border border-[#222730] bg-[#0B0D10] px-2.5 py-1 font-sans text-xs font-medium text-[#E6EAF0] hover:border-[#38BDF8]/60"
                       >
-                        <Play className="h-3 w-3" />
+                        <Play className="h-3 w-3 text-[#38BDF8]" />
                         {loadingIdx === row.h5_idx ? "Scoring..." : "Inspect"}
                       </button>
                     </td>
@@ -259,39 +264,40 @@ export default function ExplorePanel({
           </table>
         ) : (
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
+            <thead className="border-b border-[#222730] bg-[#0B0D10] text-[11px] uppercase tracking-wider text-[#6B7280]">
               <tr>
-                <th className="px-4 py-3">TCE ID</th>
-                <th className="px-4 py-3">KIC Star</th>
-                <th className="px-4 py-3">Period (d)</th>
-                <th className="px-4 py-3">Duration (h)</th>
-                <th className="px-4 py-3">Depth (ppm)</th>
-                <th className="px-4 py-3">SNR</th>
-                <th className="px-4 py-3 text-right">Live NASA Vet</th>
+                <th className="px-4 py-2.5">TCE ID</th>
+                <th className="px-4 py-2.5">Target</th>
+                <th className="px-4 py-2.5">Period (d)</th>
+                <th className="px-4 py-2.5">Duration (h)</th>
+                <th className="px-4 py-2.5">Depth (ppm)</th>
+                <th className="px-4 py-2.5">SNR</th>
+                <th className="px-4 py-2.5 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
+            <tbody className="divide-y divide-[#222730] font-mono tabular-nums">
               {unkItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center font-sans text-slate-400">
-                    No unlabeled UNK candidates loaded yet. Click Retry above if the API was waking up.
+                  <td colSpan={7} className="px-4 py-8 text-center font-sans text-[#9CA3AF]">
+                    No unlabeled UNK candidates loaded.
                   </td>
                 </tr>
               ) : (
                 unkItems.map((row) => (
-                  <tr key={row.tce_id} className="transition hover:bg-slate-800/35">
-                    <td className="px-4 py-2.5 text-slate-200">{row.tce_id}</td>
-                    <td className="px-4 py-2.5 text-purple-300">KIC {row.kepid}</td>
-                    <td className="px-4 py-2.5 text-slate-300">{row.period.toFixed(4)}</td>
-                    <td className="px-4 py-2.5 text-slate-300">{row.duration_hours.toFixed(2)}</td>
-                    <td className="px-4 py-2.5 text-slate-300">{row.depth_ppm.toFixed(0)}</td>
+                  <tr key={row.tce_id} className="transition hover:bg-[#181C24]">
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.tce_id}</td>
+                    <td className="px-4 py-2.5 text-[#38BDF8]">KIC {row.kepid}</td>
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.period.toFixed(4)}</td>
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.duration_hours.toFixed(2)}</td>
+                    <td className="px-4 py-2.5 text-[#E6EAF0]">{row.depth_ppm.toFixed(0)}</td>
                     <td className="px-4 py-2.5 text-emerald-300">{row.snr.toFixed(1)}</td>
                     <td className="px-4 py-2.5 text-right">
                       <button
+                        type="button"
                         onClick={() => onLiveVetUnk(row)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-purple-500/20 px-2.5 py-1 font-sans text-xs font-semibold text-purple-200 hover:bg-purple-500/35"
+                        className="inline-flex items-center gap-1 rounded border border-[#222730] bg-[#0B0D10] px-2.5 py-1 font-sans text-xs font-medium text-[#E6EAF0] hover:border-[#38BDF8]/60"
                       >
-                        <Play className="h-3 w-3" />
+                        <Play className="h-3 w-3 text-[#38BDF8]" />
                         Vet Live
                       </button>
                     </td>
