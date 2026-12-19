@@ -1,16 +1,11 @@
-"""MVP 9: Zero-dependency vector PDF Vetting Dossier generator using matplotlib PdfPages."""
+"""MVP 9: Zero-dependency vector PDF Vetting Dossier generator using matplotlib PdfPages (lazy import)."""
 
 from __future__ import annotations
 
 import io
 from typing import Any
 
-import matplotlib
-import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.backends.backend_pdf import PdfPages
-
-matplotlib.use("Agg")
 
 
 def generate_vetting_dossier_pdf(
@@ -23,6 +18,12 @@ def generate_vetting_dossier_pdf(
     scorecard: list[dict[str, Any]],
 ) -> bytes:
     """Render a publication-grade 1-page PDF Exoplanet Vetting Dossier."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    matplotlib.use("Agg")
+
     buf = io.BytesIO()
     prob = float(prediction.get("probability", 0.0))
     std = float(prediction.get("std_member_prob", 0.0))
@@ -41,7 +42,6 @@ def generate_vetting_dossier_pdf(
         fig = plt.figure(figsize=(11.0, 8.5), dpi=150)
         gs = fig.add_gridspec(3, 2, height_ratios=[0.75, 1.15, 1.15], hspace=0.42, wspace=0.25)
 
-        # Header & Scorecard Summary
         ax_hdr = fig.add_subplot(gs[0, :])
         ax_hdr.axis("off")
         ax_hdr.text(
@@ -67,7 +67,6 @@ def generate_vetting_dossier_pdf(
         )
         ax_hdr.text(0.0, 0.14, card_lines, fontsize=7.6, color="#334155", wrap=True)
 
-        # Row 2: Global View + 1D Grad-CAM
         ax_g = fig.add_subplot(gs[1, :])
         pg = np.linspace(-0.5, 0.5, len(g))
         ax_g.imshow(
@@ -81,12 +80,11 @@ def generate_vetting_dossier_pdf(
         )
         ax_g.plot(pg, g, ".", ms=2.0, color="#0f172a")
         ax_g.axvline(0.0, color="#2563eb", ls="--", lw=1.0, alpha=0.6)
-        ax_g.set_title("Global Folded Light Curve (2001 bins) + Global 1D Grad-CAM", fontsize=10, fontweight="bold")
+        ax_g.set_title("Global Folded Light Curve (2001 bins) + 1D Saliency", fontsize=10, fontweight="bold")
         ax_g.set_xlabel("Orbital Phase")
         ax_g.set_ylabel("Normalized Flux")
         ax_g.grid(alpha=0.2)
 
-        # Row 3 Left: Local View + 1D Grad-CAM
         ax_l = fig.add_subplot(gs[2, 0])
         pl = np.linspace(-4.0, 4.0, len(loc))
         ax_l.imshow(
@@ -99,12 +97,11 @@ def generate_vetting_dossier_pdf(
             vmax=1.0,
         )
         ax_l.plot(pl, loc, "o-", ms=2.0, lw=1.1, color="#0f172a")
-        ax_l.set_title("Local Transit (±4 Durations) + Local 1D Grad-CAM", fontsize=9.5, fontweight="bold")
+        ax_l.set_title("Local Transit (±4 Durations) + 1D Saliency", fontsize=9.5, fontweight="bold")
         ax_l.set_xlabel("Time from Transit Center (Durations)")
         ax_l.set_ylabel("Normalized Flux")
         ax_l.grid(alpha=0.2)
 
-        # Row 3 Right: Odd/Even + Secondary Eclipse
         ax_oe = fig.add_subplot(gs[2, 1])
         ax_oe.plot(pl, odd, "-", lw=1.3, color="#2563eb", label="Odd Transits")
         ax_oe.plot(pl, even, "--", lw=1.3, color="#ea580c", label="Even Transits")
