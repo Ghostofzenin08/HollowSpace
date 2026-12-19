@@ -9,15 +9,11 @@ to expose eclipsing-binary false positives.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.signal import savgol_filter
-
-try:
-    from wotan import flatten as wotan_flatten
-except ImportError:  # pragma: no cover - fallback if wotan unavailable
-    wotan_flatten = None
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +29,7 @@ class LightCurveViews:
     secondary_view: np.ndarray  # shape (201,), float32
     detrended_time: np.ndarray | None = None
     detrended_flux: np.ndarray | None = None
+    detrended_trend: np.ndarray | None = None
 
 
 def remove_non_finite(time: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -103,17 +100,29 @@ def detrend_light_curve(
     min_window_days: float = 0.5,
     window_duration_factor: float = 3.0,
     transit_mask_half_factor: float = 0.75,
-) -> tuple[np.ndarray, np.ndarray]:
+    return_trend: bool = False,
+) -> tuple[np.ndarray, ...]:
     """Remove stellar variability per gap-split segment while masking transits."""
     time, flux = remove_non_finite(time, flux)
     if len(time) < 10:
+        if return_trend:
+            return time, flux, np.ones_like(flux)
         return time, flux
 
     window_length = max(min_window_days, window_duration_factor * duration_days)
     segments = split_on_gaps(time, flux, gap_width=gap_width)
 
+    use_lean = os.environ.get("HOLLOWSPACE_LEAN_DETREND", "0") == "1" or method == "savgol"
+    wotan_flatten = None
+    if not use_lean and method in {"biweight", "rspline", "hspline", "median"}:
+        try:
+            from wotan import flatten as wotan_flatten
+        except ImportError:
+            wotan_flatten = None
+
     out_time: list[np.ndarray] = []
     out_flux: list[np.ndarray] = []
+    out_trend: list[np.ndarray] = []
 
     for seg_t, seg_f in segments:
         if len(seg_t) < 5:
@@ -132,10 +141,12 @@ def detrend_light_curve(
         # Ensure enough out-of-transit points remain to estimate a trend
         if seg_span <= window_length or int((~t_mask).sum()) < 10:
             out_t_baseline = float(np.median(seg_f_norm[~t_mask])) if (~t_mask).any() else 1.0
-            detrended = seg_f_norm / (out_t_baseline if out_t_baseline != 0 else 1.0)
-        elif wotan_flatten is not None and method in {"biweight", "rspline", "hspline", "median"}:
+            base = out_t_baseline if out_t_baseline != 0 else 1.0
+            detrended = seg_f_norm / base
+            trend = np.full_like(seg_f_norm, base)
+        elif wotan_flatten is not None:
             try:
-                detrended, _ = wotan_flatten(
+                detrended, trend = wotan_flatten(
                     seg_t,
                     seg_f_norm,
                     window_length=window_length,
@@ -145,37 +156,45 @@ def detrend_light_curve(
                     edge_cutoff=0.0,
                 )
             except Exception:
-                detrended = _savgol_fallback(seg_t, seg_f_norm, t_mask, window_length)
+                detrended, trend = _savgol_fallback(seg_t, seg_f_norm, t_mask, window_length)
         else:
-            detrended = _savgol_fallback(seg_t, seg_f_norm, t_mask, window_length)
+            detrended, trend = _savgol_fallback(seg_t, seg_f_norm, t_mask, window_length)
 
-        valid = np.isfinite(detrended)
+        valid = np.isfinite(detrended) & np.isfinite(trend)
         if valid.any():
             out_time.append(seg_t[valid])
             out_flux.append(detrended[valid])
+            out_trend.append(trend[valid])
 
     if not out_time:
-        return time, flux / (float(np.median(flux)) or 1.0)
-    return np.concatenate(out_time), np.concatenate(out_flux)
+        med = float(np.median(flux)) or 1.0
+        if return_trend:
+            return time, flux / med, np.ones_like(flux)
+        return time, flux / med
+    t_cat = np.concatenate(out_time)
+    f_cat = np.concatenate(out_flux)
+    if return_trend:
+        return t_cat, f_cat, np.concatenate(out_trend)
+    return t_cat, f_cat
 
 
 def _savgol_fallback(
     seg_t: np.ndarray, seg_f: np.ndarray, t_mask: np.ndarray, window_length: float
-) -> np.ndarray:
-    """Fast transit-masked Savitzky-Golay detrending fallback."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fast, zero-JIT transit-masked Savitzky-Golay detrending."""
     dt = float(np.median(np.diff(seg_t))) if len(seg_t) > 1 else 0.0204
     win_pts = max(5, int(round(window_length / max(dt, 1e-4))))
     if win_pts % 2 == 0:
         win_pts += 1
     win_pts = min(win_pts, len(seg_f) if len(seg_f) % 2 == 1 else len(seg_f) - 1)
     if win_pts < 5:
-        return seg_f
+        return seg_f, np.ones_like(seg_f)
     interp_f = seg_f.copy()
     if t_mask.any() and (~t_mask).sum() >= 2:
         interp_f[t_mask] = np.interp(seg_t[t_mask], seg_t[~t_mask], seg_f[~t_mask])
     trend = savgol_filter(interp_f, window_length=win_pts, polyorder=2)
     trend = np.where(np.abs(trend) < 1e-8, 1.0, trend)
-    return seg_f / trend
+    return seg_f / trend, trend
 
 
 def phase_fold_and_sort(
@@ -277,11 +296,12 @@ def generate_views(
         raise ValueError(f"Invalid ephemeris: period={period}, duration_hours={duration_hours}")
 
     t_clean, f_clean = remove_non_finite(time, flux)
+    t_trend: np.ndarray | None = None
     if detrend:
         t_clean, f_clean = remove_asymmetric_outliers(
             t_clean, f_clean, sigma_upper=outlier_sigma_upper, sigma_lower=outlier_sigma_lower
         )
-        t_det, f_det = detrend_light_curve(
+        t_det, f_det, t_trend = detrend_light_curve(
             t_clean,
             f_clean,
             period=period,
@@ -289,6 +309,7 @@ def generate_views(
             duration_days=duration_days,
             method=detrend_method,
             gap_width=gap_width,
+            return_trend=True,
         )
     else:
         t_det, f_det = t_clean, f_clean
@@ -371,4 +392,5 @@ def generate_views(
         secondary_view=secondary_view,
         detrended_time=t_det if return_detrended else None,
         detrended_flux=f_det if return_detrended else None,
+        detrended_trend=t_trend if return_detrended else None,
     )
