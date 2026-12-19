@@ -8,6 +8,7 @@ from exoplanet_finder.evaluation.error_analysis import slice_error_analysis
 from exoplanet_finder.evaluation.gradcam import compute_1d_gradcam
 from exoplanet_finder.evaluation.metrics import (
     bootstrap_metric_cis,
+    compute_calibration_summary,
     compute_classification_metrics,
     paired_bootstrap_pr_auc_diff,
 )
@@ -28,8 +29,16 @@ def test_metrics_and_bootstrap_ci_ordering() -> None:
 
     cis = bootstrap_metric_cis(y, p_good, n_boot=200)
     assert cis["pr_auc"]["ci_low"] <= cis["pr_auc"]["mean"] <= cis["pr_auc"]["ci_high"]
+    assert "ece" in cis
 
-    diff = paired_bootstrap_pr_auc_diff(y, p_weak, p_good, n_boot=200)
+    groups = np.repeat(np.arange(32), 5)
+    cis_grp = bootstrap_metric_cis(y, p_good, n_boot=100, groups=groups)
+    assert cis_grp["pr_auc"]["ci_low"] <= cis_grp["pr_auc"]["ci_high"]
+
+    cal = compute_calibration_summary(y, np.log(p_good / (1.0 - p_good)), temperature=1.0, bias=0.0)
+    assert cal["ece_cal"] == cal["ece_uncal"]
+
+    diff = paired_bootstrap_pr_auc_diff(y, p_weak, p_good, n_boot=200, groups=groups)
     assert diff["mean_diff_b_minus_a"] > 0.1
     assert diff["p_value"] < 0.05
 
