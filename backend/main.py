@@ -135,6 +135,46 @@ def _downsample_xy(x: np.ndarray, y: np.ndarray, max_points: int = 3500) -> tupl
     return np.round(x[idx], 5).tolist(), np.round(y[idx], 6).tolist()
 
 
+def _estimate_transit_metrics(
+    time: np.ndarray,
+    flux: np.ndarray,
+    period: float,
+    t0: float,
+    duration_hours: float,
+    candidates: list[dict[str, Any]] | None = None,
+) -> tuple[float | None, float | None]:
+    """Return (depth_ppm, snr) from matched search candidate or phase-folded detrended flux."""
+    if candidates:
+        matched = min(candidates, key=lambda c: abs(float(c.get("period", 0.0)) - period))
+        if abs(float(matched.get("period", 0.0)) - period) / max(period, 1e-6) < 0.02:
+            d = matched.get("depth_ppm")
+            s = matched.get("snr")
+            if d is not None and s is not None:
+                return round(float(d), 1), round(float(s), 2)
+
+    if len(time) < 20 or period <= 0.05:
+        return None, None
+
+    half_p = 0.5 * period
+    dur_days = max(1e-4, float(duration_hours) / 24.0)
+    phase_days = ((time - t0 + half_p) % period) - half_p
+    in_mask = np.abs(phase_days) <= 0.5 * dur_days
+    oot_mask = np.abs(phase_days) >= 0.75 * dur_days
+    if not in_mask.any() or int(oot_mask.sum()) < 10:
+        return None, None
+
+    oot_flux = flux[oot_mask]
+    in_flux = flux[in_mask]
+    oot_med = float(np.median(oot_flux))
+    in_med = float(np.median(in_flux))
+    depth = max(0.0, oot_med - in_med)
+    oot_mad = 1.4826 * float(np.median(np.abs(oot_flux - oot_med)))
+    oot_sigma = oot_mad if oot_mad > 1e-8 else float(np.std(oot_flux))
+    depth_ppm = round(depth * 1e6, 1)
+    snr = round(float(depth / max(oot_sigma, 1e-8) * np.sqrt(float(in_mask.sum()))), 2)
+    return depth_ppm, snr
+
+
 def _run_full_analysis_bundle(
     payload: LightCurvePayload,
     cache_key: str,
@@ -193,6 +233,18 @@ def _run_full_analysis_bundle(
 
     raw_t, raw_f = _downsample_xy(payload.time, payload.flux, max_points=3000)
     det_t, det_f = _downsample_xy(t_det, f_det, max_points=3000)
+    depth_ppm, est_snr = _estimate_transit_metrics(
+        t_det, f_det, period=period, t0=t0, duration_hours=duration_hours, candidates=candidates
+    )
+    ephemeris: dict[str, float] = {
+        "period": round(float(period), 6),
+        "t0": round(float(t0), 6),
+        "duration_hours": round(float(duration_hours), 4),
+    }
+    if depth_ppm is not None and np.isfinite(depth_ppm):
+        ephemeris["depth_ppm"] = float(depth_ppm)
+    if est_snr is not None and np.isfinite(est_snr):
+        ephemeris["snr"] = float(est_snr)
 
     return {
         "cache_key": cache_key,
@@ -203,11 +255,7 @@ def _run_full_analysis_bundle(
         "cadence_minutes": float(payload.cadence_minutes),
         "metadata": payload.metadata,
         "search_method": search_method,
-        "ephemeris": {
-            "period": round(float(period), 6),
-            "t0": round(float(t0), 6),
-            "duration_hours": round(float(duration_hours), 4),
-        },
+        "ephemeris": ephemeris,
         "candidates": candidates or [],
         "periodogram": {
             "periods": np.round(period_grid, 5).tolist() if period_grid is not None and len(period_grid) else [],
@@ -261,51 +309,51 @@ def list_presets() -> dict[str, Any]:
         "presets": [
             {
                 "id": "kepler_90i",
-                "name": "Kepler-90i (8th Planet Discovery)",
+                "name": "Kepler-90i",
                 "target": "KIC 11442793",
                 "mission": "kepler",
                 "mode": "manual",
                 "period": 14.44912,
                 "t0": 2.2,
                 "duration_hours": 2.70408,
-                "badge": "Planet (Held-Out)",
-                "description": "Low-SNR (8.7) super-Earth discovered by Google Brain's AstroNet.",
+                "badge": "Planet",
+                "description": "Low-SNR super-Earth transit in Kepler-90.",
             },
             {
                 "id": "kepler_10b",
-                "name": "Kepler-10b (Blind Search Ready)",
+                "name": "Kepler-10b",
                 "target": "KIC 11904151",
                 "mission": "kepler",
                 "mode": "blind",
                 "period": 0.837495,
                 "t0": 131.574858,
                 "duration_hours": 1.811,
-                "badge": "Rocky Planet",
-                "description": "First confirmed rocky exoplanet; test zero-ephemeris blind search!",
+                "badge": "Planet",
+                "description": "Rocky ultra-short-period planet; blind search.",
             },
             {
                 "id": "eb_2973509",
-                "name": "Eccentric Eclipsing Binary (KIC 2973509)",
+                "name": "KIC 2973509",
                 "target": "KIC 2973509",
                 "mission": "kepler",
                 "mode": "manual",
                 "period": 6.62761,
                 "t0": 132.547,
                 "duration_hours": 6.13,
-                "badge": "Eclipsing Binary",
-                "description": "Held-out AFP with dramatic eccentric secondary eclipse at phase +0.43.",
+                "badge": "Binary",
+                "description": "Eccentric eclipsing binary with secondary eclipse.",
             },
             {
                 "id": "toi_700",
-                "name": "TESS TOI-700 (Habitable-Zone Multi-Planet)",
+                "name": "TOI-700",
                 "target": "TIC 150428135",
                 "mission": "tess",
                 "mode": "blind",
                 "period": 16.0511,
                 "t0": 1325.32,
                 "duration_hours": 3.4,
-                "badge": "Active TESS",
-                "description": "Live NASA TESS 2-min SPOC photometry of an M-dwarf multi-planet system.",
+                "badge": "TESS",
+                "description": "TESS 2-min SPOC multi-planet target.",
             },
         ]
     }
@@ -382,6 +430,7 @@ def inspect_test_tce(h5_idx: int) -> dict[str, Any]:
         period = float(hf["tce_period"][h5_idx]) if "tce_period" in hf else 0.0
         duration_h = float(hf["tce_duration"][h5_idx]) if "tce_duration" in hf else 0.0
         snr = float(hf["tce_model_snr"][h5_idx]) if "tce_model_snr" in hf else 0.0
+        depth_ppm = float(hf["tce_depth"][h5_idx]) if "tce_depth" in hf else None
 
     engine, engine_label = _get_onnx_or_torch()
     pred = engine.predict_views(
@@ -392,6 +441,15 @@ def inspect_test_tce(h5_idx: int) -> dict[str, Any]:
     cams = _compute_saliency(engine, engine_label, views)
     scorecard = build_traffic_light_scorecard(views, diag=None)
 
+    ephemeris: dict[str, float] = {
+        "period": round(period, 5),
+        "t0": 0.0,
+        "duration_hours": round(duration_h, 3),
+        "snr": round(snr, 2),
+    }
+    if depth_ppm is not None and np.isfinite(depth_ppm) and depth_ppm >= 0.0:
+        ephemeris["depth_ppm"] = round(depth_ppm, 1)
+
     return {
         "h5_idx": h5_idx,
         "tce_id": tce_id,
@@ -399,7 +457,7 @@ def inspect_test_tce(h5_idx: int) -> dict[str, Any]:
         "kepid": kepid,
         "mission": "kepler",
         "av_training_set": av_cls,
-        "ephemeris": {"period": round(period, 5), "t0": 0.0, "duration_hours": round(duration_h, 3), "snr": round(snr, 2)},
+        "ephemeris": ephemeris,
         "views": {
             "global_view": np.round(views.global_view, 5).tolist(),
             "local_view": np.round(views.local_view, 5).tolist(),
@@ -461,7 +519,7 @@ def analyze_star_stream(req: AnalyzeStarRequest) -> StreamingResponse:
             cache_key = f"{req.mission}:{req.target.strip().lower()}:{req.max_segments}"
             yield _sse_event(
                 "progress",
-                {"step": "fetching", "pct": 15, "message": f"Fetching NASA telemetry for {req.target}..."},
+                {"step": "fetching", "pct": 15, "message": f"Fetching {req.target}..."},
             )
             payload = CACHE.get(cache_key)
             if payload is None:
@@ -481,7 +539,7 @@ def analyze_star_stream(req: AnalyzeStarRequest) -> StreamingResponse:
                 {
                     "step": "detrending",
                     "pct": 40,
-                    "message": f"Loaded {len(payload.time):,} cadences ({cache_note}). Running Wotan detrending...",
+                    "message": f"Detrending {len(payload.time):,} cadences ({cache_note})...",
                 },
             )
 
@@ -499,7 +557,7 @@ def analyze_star_stream(req: AnalyzeStarRequest) -> StreamingResponse:
                     {
                         "step": "blind_search",
                         "pct": 60,
-                        "message": f"Running zero-ephemeris {req.search_method.upper()} blind search + multi-planet peeling...",
+                        "message": f"Running {req.search_method.upper()} transit search...",
                     },
                 )
                 search_res = run_blind_transit_search(
@@ -531,7 +589,7 @@ def analyze_star_stream(req: AnalyzeStarRequest) -> StreamingResponse:
                 {
                     "step": "inference",
                     "pct": 85,
-                    "message": f"Folding P={period:.4f}d -> ONNX Runtime ensemble + 1D Grad-CAM...",
+                    "message": f"Scoring P={period:.4f} d...",
                 },
             )
             bundle = _run_full_analysis_bundle(
