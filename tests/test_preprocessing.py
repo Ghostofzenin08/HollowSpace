@@ -6,6 +6,11 @@ from pathlib import Path
 
 import numpy as np
 
+from exoplanet_finder.data.diagnostics import (
+    DiagnosticChannels,
+    build_traffic_light_scorecard,
+    extract_diagnostic_channels,
+)
 from exoplanet_finder.data.physics_features import extract_single_view_features
 from exoplanet_finder.data.preprocessing import generate_views
 from exoplanet_finder.data.tfrecord_converter import (
@@ -118,3 +123,58 @@ def test_pure_python_tfrecord_roundtrip(tmp_path: Path) -> None:
     assert ex["av_training_set"][0] == b"PC"
     assert np.allclose(ex["global_view"], gv, atol=1e-6)
     assert np.allclose(ex["local_view"], lv, atol=1e-6)
+
+
+def test_eccentric_secondary_eclipse_and_centroid_time_alignment() -> None:
+    # Place secondary eclipse at eccentric phase +0.435 (like KIC 2973509), not 0.50
+    t, f = _simulate_light_curve(
+        period=6.0, t0=1.5, duration_hours=4.0, depth_odd=0.008, depth_even=0.008, secondary_depth=0.0, noise_ppm=60.0
+    )
+    p, t0, dur_h = 6.0, 1.5, 4.0
+    ecc_phase = ((t - (t0 + 0.435 * p) + 0.5 * p) % p) - 0.5 * p
+    f[np.abs(ecc_phase) <= 0.5 * (dur_h / 24.0)] *= 1.0 - 0.0048
+
+    views = generate_views(t, f, period=p, t0=t0, duration_hours=dur_h, detrend=True, return_detrended=True)
+    # Simulate mismatched raw centroid array length (longer than detrended_flux)
+    cx = np.random.default_rng(3).normal(0.0, 0.001, size=len(t))
+    cy = np.random.default_rng(4).normal(0.0, 0.001, size=len(t))
+    diag = extract_diagnostic_channels(
+        time=views.detrended_time if views.detrended_time is not None else t,
+        detrended_flux=views.detrended_flux if views.detrended_flux is not None else f,
+        trend_flux=views.detrended_trend,
+        period=p,
+        t0=t0,
+        duration_hours=dur_h,
+        centroid_x=cx,
+        centroid_y=cy,
+        centroid_time=t,
+    )
+    assert diag.has_centroids is True
+
+    cards = {
+        c["id"]: c
+        for c in build_traffic_light_scorecard(views, diag=diag, period=p, duration_hours=dur_h)
+    }
+    assert cards["secondary_eclipse"]["status"] == "fail"
+    assert abs(cards["secondary_eclipse"]["meta"]["peak_phase"] - 0.435) < 0.03
+
+    # Verify 0.5x period alias warning when half-period bin dominates periodogram_view
+    pg = np.zeros(256, dtype=np.float32)
+    idx_half = int(round((0.5 - 0.45) / (2.15 - 0.45) * 255))
+    idx_1x = int(round((1.0 - 0.45) / (2.15 - 0.45) * 255))
+    pg[idx_half] = 1.0
+    pg[idx_1x] = 0.6
+    diag_alias = DiagnosticChannels(
+        flux_trend=diag.flux_trend,
+        unfolded_local=diag.unfolded_local,
+        periodogram_view=pg,
+        centroid_view=diag.centroid_view,
+        has_centroids=diag.has_centroids,
+        num_unfolded_transits=diag.num_unfolded_transits,
+    )
+    cards_alias = {
+        c["id"]: c
+        for c in build_traffic_light_scorecard(views, diag=diag_alias, period=p, duration_hours=dur_h)
+    }
+    assert cards_alias["period_alias"]["status"] == "warn"
+    assert "0.5" in cards_alias["period_alias"]["value"]
