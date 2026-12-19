@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,11 +16,6 @@ from exoplanet_finder.data.preprocessing import (
     remove_non_finite,
     split_on_gaps,
 )
-
-try:
-    from wotan import flatten as wotan_flatten
-except ImportError:  # pragma: no cover
-    wotan_flatten = None
 
 try:
     from transitleastsquares import transitleastsquares as tls_search
@@ -71,6 +67,14 @@ def blind_detrend(
     out_f: list[np.ndarray] = []
     out_trend: list[np.ndarray] = []
 
+    use_lean = os.environ.get("HOLLOWSPACE_LEAN_DETREND", "0") == "1"
+    wotan_flatten = None
+    if not use_lean:
+        try:
+            from wotan import flatten as wotan_flatten
+        except ImportError:
+            wotan_flatten = None
+
     for seg_t, seg_f in segments:
         if len(seg_t) < 10:
             continue
@@ -93,11 +97,9 @@ def blind_detrend(
                     edge_cutoff=0.0,
                 )
             except Exception:
-                det = _savgol_fallback(seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length)
-                trend = np.where(np.abs(det) > 1e-8, seg_norm / det, 1.0)
+                det, trend = _savgol_fallback(seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length)
         else:
-            det = _savgol_fallback(seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length)
-            trend = np.where(np.abs(det) > 1e-8, seg_norm / det, 1.0)
+            det, trend = _savgol_fallback(seg_t, seg_norm, np.zeros(len(seg_t), dtype=bool), window_length)
 
         ok = np.isfinite(det) & np.isfinite(trend)
         if ok.any():
