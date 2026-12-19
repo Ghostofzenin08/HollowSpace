@@ -4,7 +4,9 @@
 
 Transit detection & vetting for NASA Kepler, TESS, and custom `.csv` / `.fits` light curves.
 
-![Out-of-Sample Kepler-90i Recovery vs. Eclipsing Binary Rejection](artifacts/rediscovery/kepler90i_vs_eclipsing_binary.png)
+![Interactive BLS Periodogram Peak Selection with Live Folded Transit and 1D Grad-CAM Saliency on Kepler-10b](artifacts/demo/bls_refold_gradcam.gif)
+
+*Live capture on real NASA Kepler photometry (`KIC 11904151` / `Kepler-10b`): clicking peaks on the BLS periodogram (`1.675 d` 2× harmonic → `5.18 d` off-peak noise → `0.8375 d` fundamental) triggers real-time phase re-folding, 5× ONNX `AstroResNet-1D` scoring, and 1D Grad-CAM saliency updates.*
 
 ---
 
@@ -87,6 +89,8 @@ Out-of-sample rediscovery checks (`artifacts/rediscovery/rediscovery_results.jso
 - `KIC 2973509_01` (AFP, eccentric eclipsing binary): `P(Planet) = 0.116 ± 0.265`
 - `KIC 11409698_01` (AFP, eclipsing binary): `P(Planet) = 0.562 ± 0.297` *(misclassified above 0.5 threshold)*
 
+![Out-of-Sample Kepler-90i Recovery vs. Eclipsing Binary Rejection](artifacts/rediscovery/kepler90i_vs_eclipsing_binary.png)
+
 ### Honest Limitations
 
 1. **Small evaluation cohort (`n = 32` test TCEs):** Because the held-out test set has only 32 TCEs (21 host stars), bootstrap confidence intervals are wide. Paired bootstrap testing confirms `astroresnet_1d` significantly outperforms `lightgbm_physics` (`p = 0.034`) and `astronet_1d` (`p = 0.002`, whose 10.55M parameters collapse on 155 training TCEs), but its `+0.017` PR-AUC gain over the linear `logistic_regression_views` baseline is **not statistically significant** (`95% CI [-0.014, +0.083], p = 0.622`). Scaling training to the full 15,737-TCE DR24 catalog (via `scripts/modal_dr24.py`) is required to establish definitive neural gains.
@@ -121,7 +125,6 @@ uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000
 Optional workflows:
 - **Frontend dev server with hot reload:** run `npm run dev` inside `frontend/` (serves on `http://localhost:3000`, talking to the API on `:8000`).
 - **Regenerate static showcase presets:** `uv run python scripts/generate_static_presets.py` writes the 4 pre-computed JSON bundles to `frontend/public/presets/`.
-- **Legacy Streamlit UI:** `uv run streamlit run app/streamlit_app.py`.
 
 ---
 
