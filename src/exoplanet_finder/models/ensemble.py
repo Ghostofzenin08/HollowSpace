@@ -38,6 +38,7 @@ def build_model(model_cfg: dict[str, Any]) -> nn.Module:
             dense_layers=int(model_cfg.get("dense_layers", 4)),
             dense_units=int(model_cfg.get("dense_units", 512)),
             dropout=float(model_cfg.get("dropout", 0.0)),
+            use_batchnorm=bool(model_cfg.get("use_batchnorm", False)),
         )
     if name == "astroresnet_1d":
         return AstroResNet1D(
