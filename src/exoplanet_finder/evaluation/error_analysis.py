@@ -158,6 +158,44 @@ def generate_comparison_report(
                 groups=loaded[a].get("test_kepid"),
             )
 
+    if "astroresnet_1d_2view" in report["models"] and "astroresnet_1d" in report["models"]:
+        m2 = report["models"]["astroresnet_1d_2view"]
+        m5 = report["models"]["astroresnet_1d"]
+        sl2 = m2["slice_analysis"]["by_av_training_set"]
+        sl5 = m5["slice_analysis"]["by_av_training_set"]
+        tm2 = m2["test_metrics"]
+        tm5 = m5["test_metrics"]
+        afp_cnt = int(sl5.get("AFP", {}).get("count", 0))
+        afp_rej_2 = float(sl2.get("AFP", {}).get("rejection_rate", 0.0))
+        afp_rej_5 = float(sl5.get("AFP", {}).get("rejection_rate", 0.0))
+        ntp_rej_2 = float(sl2.get("NTP", {}).get("rejection_rate", 0.0))
+        ntp_rej_5 = float(sl5.get("NTP", {}).get("rejection_rate", 0.0))
+        pc_rec_2 = float(sl2.get("PC", {}).get("recovery_rate", 0.0))
+        pc_rec_5 = float(sl5.get("PC", {}).get("recovery_rate", 0.0))
+        report["multiview_ablation_delta"] = {
+            "pr_auc_2view": float(tm2["pr_auc"]),
+            "pr_auc_5view": float(tm5["pr_auc"]),
+            "pr_auc_delta": float(tm5["pr_auc"] - tm2["pr_auc"]),
+            "roc_auc_2view": float(tm2["roc_auc"]),
+            "roc_auc_5view": float(tm5["roc_auc"]),
+            "roc_auc_delta": float(tm5["roc_auc"] - tm2["roc_auc"]),
+            "afp_count": afp_cnt,
+            "afp_rejection_2view": afp_rej_2,
+            "afp_rejection_5view": afp_rej_5,
+            "afp_rejection_delta": afp_rej_5 - afp_rej_2,
+            "afp_additional_rejected": int(round((afp_rej_5 - afp_rej_2) * afp_cnt)),
+            "ntp_rejection_2view": ntp_rej_2,
+            "ntp_rejection_5view": ntp_rej_5,
+            "ntp_rejection_delta": ntp_rej_5 - ntp_rej_2,
+            "pc_recovery_2view": pc_rec_2,
+            "pc_recovery_5view": pc_rec_5,
+            "pc_recovery_delta": pc_rec_5 - pc_rec_2,
+            "ece_2view": float(tm2["ece"]),
+            "ece_5view": float(tm5["ece"]),
+            "brier_2view": float(tm2["brier_score"]),
+            "brier_5view": float(tm5["brier_score"]),
+        }
+
     output_json.parent.mkdir(parents=True, exist_ok=True)
     output_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
     logger.info("Wrote full model comparison report to %s", output_json)
@@ -198,6 +236,13 @@ def main() -> None:
         print(
             f"{m_name:28s} | PR-AUC={tm['pr_auc']:.4f} | ROC-AUC={tm['roc_auc']:.4f} "
             f"| F1@0.5={tm['f1']:.4f}{opt_str} | ECE={tm['ece']:.4f} | Brier={tm['brier_score']:.4f}"
+        )
+    mv = report.get("multiview_ablation_delta")
+    if mv:
+        print(
+            f"2-view -> 5-view delta: PR-AUC={mv['pr_auc_delta']:+.4f} | "
+            f"AFP rej={mv['afp_rejection_2view']:.1%} -> {mv['afp_rejection_5view']:.1%} "
+            f"({mv['afp_rejection_delta']:+.1%}, {mv['afp_additional_rejected']:+d}/{mv['afp_count']} EBs)"
         )
 
 
