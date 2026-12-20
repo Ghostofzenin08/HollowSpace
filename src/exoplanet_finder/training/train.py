@@ -199,9 +199,22 @@ def train_single_member(
             torch.save(model.state_dict(), checkpoint_path)
         else:
             epochs_without_improve += 1
-            if epoch >= min_epochs and epochs_without_improve >= patience:
-                logger.info("Seed %d early stopped at epoch %d (best Val PR-AUC=%.4f)", seed, epoch, best_val_ap)
-                break
+
+        if epoch == 1 or epoch % 5 == 0 or epoch == epochs:
+            logger.info(
+                "Seed %d | epoch %d/%d | loss=%.4f | val_PR_AUC=%.4f | best_ep=%d (%.4f)",
+                seed,
+                epoch,
+                epochs,
+                train_loss,
+                val_ap,
+                best_epoch,
+                best_val_ap,
+            )
+
+        if epoch >= min_epochs and epochs_without_improve >= patience:
+            logger.info("Seed %d early stopped at epoch %d (best Val PR-AUC=%.4f)", seed, epoch, best_val_ap)
+            break
 
     model.load_state_dict(torch.load(checkpoint_path, map_location=device, weights_only=True))
     return model, {
@@ -218,6 +231,8 @@ def _resolve_training_config(
     config_path: str | Path,
     epochs_override: int | None = None,
     ensemble_size_override: int | None = None,
+    batch_size_override: int | None = None,
+    patience_override: int | None = None,
     lr_override: float | None = None,
     use_pos_weight_override: bool | None = None,
     pos_weight_scale_override: float | None = None,
@@ -231,6 +246,10 @@ def _resolve_training_config(
         cfg["training"]["epochs"] = int(epochs_override)
     if ensemble_size_override is not None:
         cfg["training"]["ensemble_size"] = int(ensemble_size_override)
+    if batch_size_override is not None:
+        cfg["training"]["batch_size"] = int(batch_size_override)
+    if patience_override is not None:
+        cfg["training"]["early_stopping_patience"] = int(patience_override)
     if lr_override is not None:
         cfg["training"]["learning_rate"] = float(lr_override)
     if use_pos_weight_override is not None:
