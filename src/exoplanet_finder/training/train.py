@@ -110,7 +110,8 @@ def train_single_member(
     val_ds = ExoplanetViewDataset(val_data, is_train=False, use_multiview=use_mv)
 
     batch_size = min(int(tr_cfg.get("batch_size", 64)), max(4, len(train_ds)))
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=False)
+    drop_last = len(train_ds) > batch_size and (len(train_ds) % batch_size) == 1
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=drop_last)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
 
     model = build_model(model_cfg).to(device)
