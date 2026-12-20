@@ -19,17 +19,18 @@ from exoplanet_finder.training.losses import build_loss
 
 
 def test_astronet1d_forward_backward_and_gradcam_hooks() -> None:
-    model = AstroNet1D()
-    g = torch.randn(4, 1, 2001)
-    loc = torch.randn(4, 1, 201)
-    logits = model(g, loc)
-    assert logits.shape == (4,)
-    assert isinstance(model.global_last_conv, torch.nn.Conv1d)
-    assert isinstance(model.local_last_conv, torch.nn.Conv1d)
+    for use_bn in (False, True):
+        model = AstroNet1D(use_batchnorm=use_bn)
+        g = torch.randn(4, 1, 2001)
+        loc = torch.randn(4, 1, 201)
+        logits = model(g, loc)
+        assert logits.shape == (4,)
+        assert isinstance(model.global_last_conv, torch.nn.Conv1d)
+        assert isinstance(model.local_last_conv, torch.nn.Conv1d)
 
-    loss = build_loss("bce")(logits, torch.tensor([1.0, 0.0, 1.0, 0.0]))
-    loss.backward()
-    assert model.global_last_conv.weight.grad is not None
+        loss = build_loss("bce")(logits, torch.tensor([1.0, 0.0, 1.0, 0.0]))
+        loss.backward()
+        assert model.global_last_conv.weight.grad is not None
 
 
 def test_astroresnet1d_multiview_compact_budget_and_backward() -> None:
