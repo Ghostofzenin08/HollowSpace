@@ -92,6 +92,14 @@ def _http_get_with_retries(
 
         if attempt < max_retries - 1:
             delay = backoff_base * (2**attempt) + random.uniform(0.0, 0.35)
+            logger.warning(
+                "Retry %d/%d for %s (%s); sleeping %.2fs",
+                attempt + 1,
+                max_retries,
+                url,
+                last_exc,
+                delay,
+            )
             time.sleep(delay)
 
     assert last_exc is not None
