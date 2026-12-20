@@ -415,6 +415,8 @@ def run_baselines_cpu() -> dict[str, str]:
     full_h5 = Path("/vol/dr24/multiview_dr24_full.h5")
     phys_parquet = Path("/vol/dr24/physics_features_dr24.parquet")
     base_dir = Path("/vol/artifacts/baselines")
+    if (base_dir / "lightgbm_physics_preds.npz").exists() and (base_dir / "logistic_regression_views_preds.npz").exists():
+        return {"status": "cached", "output_dir": str(base_dir)}
     train_and_evaluate_baselines(
         h5_path=full_h5,
         output_dir=base_dir,
@@ -432,13 +434,15 @@ def run_baselines_cpu() -> dict[str, str]:
     cpu=8,
     memory=8192,
     timeout=7200,
-    max_containers=8,
+    max_containers=10,
 )
 def train_member_cpu(
     config_path: str,
     checkpoint_dir: str,
     member_idx: int,
     epochs: int,
+    batch_size: int | None = 128,
+    patience: int | None = 7,
     lr: float | None = None,
     use_pos_weight: bool | None = None,
     min_epochs: int | None = None,
@@ -467,6 +471,8 @@ def train_member_cpu(
         prefer_gpu=False,
         resume=resume,
         epochs_override=epochs,
+        batch_size_override=batch_size,
+        patience_override=patience,
         checkpoint_dir_override=checkpoint_dir,
         lr_override=lr,
         use_pos_weight_override=use_pos_weight,
@@ -525,27 +531,35 @@ def finalize_ablation_cpu(
     finalize_ensemble_from_members(
         config_path="/root/repo/configs/astronet_baseline.yaml",
         h5_path=full_h5,
-        epochs_override=45,
+        epochs_override=30,
         ensemble_size_override=5,
+        batch_size_override=128,
+        patience_override=7,
         checkpoint_dir_override=astronet_dir,
         lr_override=best_astronet["lr"],
         use_pos_weight_override=best_astronet["use_pos_weight"],
-        min_epochs_override=10,
+        min_epochs_override=6,
         warmup_epochs_override=2,
     )
     res2_meta = finalize_ensemble_from_members(
         config_path="/root/repo/configs/astroresnet_2view.yaml",
         h5_path=full_h5,
-        epochs_override=40,
+        epochs_override=30,
         ensemble_size_override=5,
+        batch_size_override=128,
+        patience_override=7,
         checkpoint_dir_override=res2_dir,
+        min_epochs_override=6,
     )
     res5_meta = finalize_ensemble_from_members(
         config_path="/root/repo/configs/astroresnet_multiview.yaml",
         h5_path=full_h5,
-        epochs_override=40,
+        epochs_override=30,
         ensemble_size_override=5,
+        batch_size_override=128,
+        patience_override=7,
         checkpoint_dir_override=res5_dir,
+        min_epochs_override=6,
     )
 
     pred_files = {
@@ -600,6 +614,114 @@ def finalize_ablation_cpu(
     }
     (art_dir / "ablation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     volume.commit()
+    return summary
+
+
+@app.function(
+    image=image,
+    volumes={"/vol": volume},
+    cpu=2,
+    memory=2048,
+    timeout=7200,
+)
+def orchestrate_ablation_cpu() -> dict[str, Any]:
+    """Remote coordinator running all baselines, probes, 15 members, and finalization inside Modal."""
+    print("Launching parallel 8-vCPU 6-model Option B ablation on Modal (max_containers=10)...")
+    baselines_call = run_baselines_cpu.spawn()
+
+    sweep_candidates = [
+        {"lr": 1.0e-4, "use_pos_weight": False, "tag": "unweighted_lr1e-4"},
+        {"lr": 1.0e-4, "use_pos_weight": True, "tag": "posweight_lr1e-4"},
+        {"lr": 2.0e-4, "use_pos_weight": False, "tag": "unweighted_lr2e-4"},
+    ]
+    probe_calls = [
+        (
+            cand,
+            train_member_cpu.spawn(
+                config_path="/root/repo/configs/astronet_baseline.yaml",
+                checkpoint_dir=f"/vol/artifacts/checkpoints/_astronet_probe_{cand['tag']}",
+                member_idx=0,
+                epochs=20,
+                batch_size=128,
+                patience=6,
+                lr=cand["lr"],
+                use_pos_weight=cand["use_pos_weight"],
+                min_epochs=6,
+                warmup_epochs=2,
+                resume=False,
+            ),
+        )
+        for cand in sweep_candidates
+    ]
+    resnet2_calls = [
+        train_member_cpu.spawn(
+            config_path="/root/repo/configs/astroresnet_2view.yaml",
+            checkpoint_dir="/vol/artifacts/checkpoints/astroresnet_2view",
+            member_idx=m_idx,
+            epochs=30,
+            batch_size=128,
+            patience=7,
+            min_epochs=6,
+        )
+        for m_idx in range(5)
+    ]
+    resnet5_calls = [
+        train_member_cpu.spawn(
+            config_path="/root/repo/configs/astroresnet_multiview.yaml",
+            checkpoint_dir="/vol/artifacts/checkpoints/astroresnet",
+            member_idx=m_idx,
+            epochs=30,
+            batch_size=128,
+            patience=7,
+            min_epochs=6,
+        )
+        for m_idx in range(5)
+    ]
+
+    sweep_log: list[dict[str, Any]] = []
+    best_cand = sweep_candidates[0]
+    best_score = -1.0
+    for cand, call in probe_calls:
+        res = call.get()
+        score = float(res["val_pr_auc"])
+        sweep_log.append({**cand, "val_pr_auc": score})
+        print(f"  [AstroNet sweep] {cand['tag']} -> Val PR-AUC = {score:.4f}")
+        if score > best_score:
+            best_score = score
+            best_cand = cand
+
+    print(f"  -> Selected AstroNet-1D config: {best_cand['tag']} (Val PR-AUC={best_score:.4f})")
+    astronet_calls = [
+        train_member_cpu.spawn(
+            config_path="/root/repo/configs/astronet_baseline.yaml",
+            checkpoint_dir="/vol/artifacts/checkpoints/astronet",
+            member_idx=m_idx,
+            epochs=30,
+            batch_size=128,
+            patience=7,
+            lr=best_cand["lr"],
+            use_pos_weight=best_cand["use_pos_weight"],
+            min_epochs=6,
+            warmup_epochs=2,
+        )
+        for m_idx in range(5)
+    ]
+
+    base_res = baselines_call.get()
+    print(f"  -> Baselines complete: {base_res}")
+    for idx, c in enumerate(resnet2_calls):
+        r = c.get()
+        print(f"  -> AstroResNet-1D (2-view) member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
+    for idx, c in enumerate(resnet5_calls):
+        r = c.get()
+        print(f"  -> AstroResNet-1D (5-view) member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
+    for idx, c in enumerate(astronet_calls):
+        r = c.get()
+        print(f"  -> AstroNet-1D member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
+
+    summary = finalize_ablation_cpu.remote(best_cand, sweep_log)
+    print("\n=== FULL DR24 ABLATION SUMMARY ===")
+    print(json.dumps(summary, indent=2))
     return summary
 
 
@@ -669,94 +791,14 @@ def main(
     if stage == "ablation-cpu":
         if os.environ.get("HOLLOWSPACE_DRY_RUN") == "1":
             return
-        print("\nLaunching parallel 8-vCPU 6-model Option B ablation on Modal (max_containers=10)...")
-        baselines_call = run_baselines_cpu.spawn()
-
-        sweep_candidates = [
-            {"lr": 1.0e-4, "use_pos_weight": False, "tag": "unweighted_lr1e-4"},
-            {"lr": 1.0e-4, "use_pos_weight": True, "tag": "posweight_lr1e-4"},
-            {"lr": 2.0e-4, "use_pos_weight": False, "tag": "unweighted_lr2e-4"},
-        ]
-        probe_calls = [
-            (
-                cand,
-                train_member_cpu.spawn(
-                    config_path="/root/repo/configs/astronet_baseline.yaml",
-                    checkpoint_dir=f"/vol/artifacts/checkpoints/_astronet_probe_{cand['tag']}",
-                    member_idx=0,
-                    epochs=25,
-                    lr=cand["lr"],
-                    use_pos_weight=cand["use_pos_weight"],
-                    min_epochs=8,
-                    warmup_epochs=2,
-                    resume=False,
-                ),
+        print("\nSpawning remote Modal CPU ablation orchestrator (detached-safe)...")
+        call = orchestrate_ablation_cpu.spawn()
+        print(f"Spawned orchestrate_ablation_cpu call_id={call.object_id}")
+        if os.environ.get("HOLLOWSPACE_WAIT_DETACHED", "1") == "1":
+            summary = call.get()
+            print(json.dumps(summary, indent=2))
+            print(
+                "\nNext: pull artifacts locally with:\n"
+                f"  modal volume get {VOLUME_NAME} artifacts ./artifacts\n"
+                f"  modal volume get {VOLUME_NAME} dr24/multiview_dr24_test.h5 ./data/processed/multiview_dr24.h5"
             )
-            for cand in sweep_candidates
-        ]
-        resnet2_calls = [
-            train_member_cpu.spawn(
-                config_path="/root/repo/configs/astroresnet_2view.yaml",
-                checkpoint_dir="/vol/artifacts/checkpoints/astroresnet_2view",
-                member_idx=m_idx,
-                epochs=40,
-            )
-            for m_idx in range(5)
-        ]
-        resnet5_calls = [
-            train_member_cpu.spawn(
-                config_path="/root/repo/configs/astroresnet_multiview.yaml",
-                checkpoint_dir="/vol/artifacts/checkpoints/astroresnet",
-                member_idx=m_idx,
-                epochs=40,
-            )
-            for m_idx in range(5)
-        ]
-
-        sweep_log: list[dict[str, Any]] = []
-        best_cand = sweep_candidates[0]
-        best_score = -1.0
-        for cand, call in probe_calls:
-            res = call.get()
-            score = float(res["val_pr_auc"])
-            sweep_log.append({**cand, "val_pr_auc": score})
-            print(f"  [AstroNet sweep] {cand['tag']} -> Val PR-AUC = {score:.4f}")
-            if score > best_score:
-                best_score = score
-                best_cand = cand
-
-        print(f"  -> Selected AstroNet-1D config: {best_cand['tag']} (Val PR-AUC={best_score:.4f})")
-        astronet_calls = [
-            train_member_cpu.spawn(
-                config_path="/root/repo/configs/astronet_baseline.yaml",
-                checkpoint_dir="/vol/artifacts/checkpoints/astronet",
-                member_idx=m_idx,
-                epochs=45,
-                lr=best_cand["lr"],
-                use_pos_weight=best_cand["use_pos_weight"],
-                min_epochs=10,
-                warmup_epochs=2,
-            )
-            for m_idx in range(5)
-        ]
-
-        baselines_call.get()
-        print("  -> Baselines (Dummy, LogReg, LightGBM) complete.")
-        for idx, c in enumerate(resnet2_calls):
-            r = c.get()
-            print(f"  -> AstroResNet-1D (2-view) member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
-        for idx, c in enumerate(resnet5_calls):
-            r = c.get()
-            print(f"  -> AstroResNet-1D (5-view) member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
-        for idx, c in enumerate(astronet_calls):
-            r = c.get()
-            print(f"  -> AstroNet-1D member {idx + 1}/5 val_PR_AUC={r['val_pr_auc']:.4f}")
-
-        summary = finalize_ablation_cpu.remote(best_cand, sweep_log)
-        print("\n=== FULL DR24 ABLATION SUMMARY ===")
-        print(json.dumps(summary, indent=2))
-        print(
-            "\nNext: pull artifacts locally with:\n"
-            f"  modal volume get {VOLUME_NAME} artifacts ./artifacts\n"
-            f"  modal volume get {VOLUME_NAME} dr24/multiview_dr24_test.h5 ./data/processed/multiview_dr24.h5"
-        )
