@@ -1,0 +1,30 @@
+{
+  "catalog_total_tces": 15737,
+  "catalog_unique_kepids": 9865,
+  "downloaded_stars": 9865,
+  "failed_stars": 0,
+  "processed_tces": 15737,
+  "skipped_tces": 0,
+  "unique_stars_in_h5": 9865,
+  "test_slice_tces": 1572,
+  "split_counts": {
+    "train": 12585,
+    "val": 1572,
+    "test": 1572,
+    "showcase_holdout": 8
+  },
+  "class_counts": {
+    "AFP": 9596,
+    "PC": 3600,
+    "NTP": 2541
+  },
+  "test_class_counts": {
+    "AFP": 959,
+    "PC": 359,
+    "NTP": 254
+  },
+  "full_h5_mb": 160.15,
+  "test_h5_mb": 16.03,
+  "physics_parquet_mb": 2.0,
+  "failed_star_samples": []
+}
