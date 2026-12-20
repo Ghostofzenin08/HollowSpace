@@ -20,6 +20,7 @@ def _make_conv_tower(
     kernel_size: int,
     pool_size: int,
     pool_stride: int,
+    use_batchnorm: bool = False,
 ) -> tuple[nn.Sequential, nn.Conv1d]:
     layers: list[nn.Module] = []
     c_in = in_channels
@@ -30,8 +31,10 @@ def _make_conv_tower(
     for b in range(num_blocks):
         c_out = initial_filters * (2**b)
         for _ in range(block_size):
-            conv = nn.Conv1d(c_in, c_out, kernel_size=kernel_size, padding=pad)
+            conv = nn.Conv1d(c_in, c_out, kernel_size=kernel_size, padding=pad, bias=not use_batchnorm)
             layers.append(conv)
+            if use_batchnorm:
+                layers.append(nn.BatchNorm1d(c_out))
             layers.append(nn.ReLU(inplace=False))
             c_in = c_out
             last_conv = conv
@@ -63,6 +66,7 @@ class AstroNet1D(nn.Module):
         dense_layers: int = 4,
         dense_units: int = 512,
         dropout: float = 0.0,
+        use_batchnorm: bool = False,
     ) -> None:
         super().__init__()
         self.use_multiview = False
@@ -74,6 +78,7 @@ class AstroNet1D(nn.Module):
             kernel_size=global_kernel_size,
             pool_size=global_pool_size,
             pool_stride=global_pool_stride,
+            use_batchnorm=use_batchnorm,
         )
         self.local_tower, self.local_last_conv = _make_conv_tower(
             in_channels=1,
@@ -83,6 +88,7 @@ class AstroNet1D(nn.Module):
             kernel_size=local_kernel_size,
             pool_size=local_pool_size,
             pool_stride=local_pool_stride,
+            use_batchnorm=use_batchnorm,
         )
 
         # Dynamically compute flattened concat size for exact compatibility with any bin count
@@ -92,9 +98,13 @@ class AstroNet1D(nn.Module):
             concat_dim = g_out.shape[1] + l_out.shape[1]
 
         head_layers: list[nn.Module] = []
+        if use_batchnorm:
+            head_layers.append(nn.LayerNorm(concat_dim))
         in_dim = concat_dim
         for _ in range(dense_layers):
-            head_layers.append(nn.Linear(in_dim, dense_units))
+            head_layers.append(nn.Linear(in_dim, dense_units, bias=not use_batchnorm))
+            if use_batchnorm:
+                head_layers.append(nn.BatchNorm1d(dense_units))
             head_layers.append(nn.ReLU(inplace=False))
             if dropout > 0.0:
                 head_layers.append(nn.Dropout(dropout))
