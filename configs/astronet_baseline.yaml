@@ -17,6 +17,7 @@ model:
   dense_layers: 4
   dense_units: 512
   dropout: 0.2
+  use_batchnorm: true
 
 augmentation:
   reverse_prob: 0.5
@@ -27,15 +28,15 @@ training:
   seed: 42
   batch_size: 64
   epochs: 45
-  min_epochs: 10
+  min_epochs: 8
   warmup_epochs: 2
   learning_rate: 1.0e-4
-  weight_decay: 1.0e-5
+  weight_decay: 1.0e-4
   lr_schedule: "cosine"
   loss: "bce"
   use_pos_weight: false
   pos_weight_scale: 1.0
   calibration: "auto"
-  early_stopping_patience: 10
+  early_stopping_patience: 8
   ensemble_size: 5
   checkpoint_dir: "artifacts/checkpoints/astronet"
