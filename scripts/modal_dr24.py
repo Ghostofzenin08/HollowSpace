@@ -1,6 +1,8 @@
 """Modal cloud pipeline for full-scale Kepler DR24 streaming & 6-model Option B ablation.
 
 Usage:
+  0. Run a 200-star pre-flight dry run (throughput, retry logging, zero NaNs, holdout isolation):
+     HOLLOWSPACE_MODAL_CPU_ONLY=1 modal run scripts/modal_dr24.py --stage dry-run
   1. Stream all 15,737 DR24 TCEs (9,865 unique stars) into Modal Volume:
      modal run scripts/modal_dr24.py --stage stream
   2. Run full 6-model ablation on GPU using persisted Volume arrays (no re-download):
@@ -72,8 +74,16 @@ image = (
     timeout=1800,
     max_containers=25,
 )
-def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -> dict[str, Any]:
+def stream_star_batch(
+    batch_id: int,
+    kepids: list[int],
+    max_quarters: int = 0,
+    shard_subdir: str = "shards",
+) -> dict[str, Any]:
     """Fetch one batch of deduplicated Kepler stars from AWS S3/STScI and save compact float32 shard."""
+    import time
+
+    import numpy as np
     import pandas as pd
 
     from exoplanet_finder.data.mast_stream import (
@@ -81,14 +91,16 @@ def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -
         record_from_views,
         write_multiview_h5,
     )
-    from exoplanet_finder.utils import load_yaml
+    from exoplanet_finder.utils import load_yaml, setup_logging
 
+    setup_logging()
     volume.reload()
-    shard_path = Path(f"/vol/dr24/shards/batch_{batch_id:04d}.h5")
-    stat_path = Path(f"/vol/dr24/shards/batch_{batch_id:04d}.json")
+    shard_path = Path(f"/vol/dr24/{shard_subdir}/batch_{batch_id:04d}.h5")
+    stat_path = Path(f"/vol/dr24/{shard_subdir}/batch_{batch_id:04d}.json")
     if shard_path.exists() and stat_path.exists():
         return json.loads(stat_path.read_text(encoding="utf-8"))
 
+    t_start = time.perf_counter()
     cfg = load_yaml("/root/repo/configs/data.yaml")
     splits_df = pd.read_parquet("/root/repo/data/processed/dr24_catalog_splits.parquet")
     kepid_set = {int(k) for k in kepids}
@@ -99,6 +111,7 @@ def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -
     downloaded_stars = 0
     failed_stars: list[dict[str, Any]] = []
     skipped_tces = 0
+    non_finite_views = 0
 
     for kepid, group in sub_df.groupby("kepid", sort=True):
         try:
@@ -114,7 +127,11 @@ def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -
             )
             downloaded_stars += 1
             for row_dict, views in processed:
-                records.append(record_from_views(row_dict, views))
+                rec = record_from_views(row_dict, views)
+                for vk in ["global_view", "local_view", "odd_view", "even_view", "secondary_view"]:
+                    if not bool(np.all(np.isfinite(rec[vk]))):
+                        non_finite_views += 1
+                records.append(rec)
         except Exception as exc:
             n_t = int(len(group))
             skipped_tces += n_t
@@ -122,8 +139,11 @@ def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -
 
     shard_path.parent.mkdir(parents=True, exist_ok=True)
     if records:
+        if non_finite_views > 0:
+            raise ValueError(f"Batch {batch_id} produced {non_finite_views} non-finite views.")
         write_multiview_h5(shard_path, records, compression_opts=1)
 
+    elapsed_s = max(time.perf_counter() - t_start, 1e-3)
     stats = {
         "batch_id": batch_id,
         "attempted_stars": int(sub_df["kepid"].nunique()),
@@ -132,6 +152,10 @@ def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -
         "target_tces": int(len(sub_df)),
         "processed_tces": len(records),
         "skipped_tces": skipped_tces,
+        "non_finite_views": non_finite_views,
+        "elapsed_s": round(elapsed_s, 2),
+        "stars_per_sec": round(downloaded_stars / elapsed_s, 3),
+        "tces_per_sec": round(len(records) / elapsed_s, 3),
         "failures": failed_stars,
     }
     stat_path.write_text(json.dumps(stats), encoding="utf-8")
@@ -146,8 +170,11 @@ def stream_star_batch(batch_id: int, kepids: list[int], max_quarters: int = 0) -
     memory=16384,
     timeout=3600,
 )
-def merge_and_persist_dataset(batch_stats: list[dict[str, Any]]) -> dict[str, Any]:
-    """Merge shards into full DR24 HDF5, extract physics feature table, and create test slice."""
+def merge_and_persist_dataset(
+    batch_stats: list[dict[str, Any]],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Merge shards into HDF5, audit zero NaNs/leakage, extract physics table & test slice."""
     import shutil
 
     import h5py
@@ -166,15 +193,18 @@ def merge_and_persist_dataset(batch_stats: list[dict[str, Any]]) -> dict[str, An
     cfg = load_yaml("/root/repo/configs/data.yaml")
     splits_df = pd.read_parquet("/root/repo/data/processed/dr24_catalog_splits.parquet")
 
-    shard_dir = Path("/vol/dr24/shards")
+    shard_subdir = "dry_run_shards" if dry_run else "shards"
+    shard_dir = Path(f"/vol/dr24/{shard_subdir}")
     shard_paths = sorted(shard_dir.glob("batch_*.h5"))
-    full_h5 = Path("/vol/dr24/multiview_dr24_full.h5")
-    test_h5 = Path("/vol/dr24/multiview_dr24_test.h5")
-    phys_parquet = Path("/vol/dr24/physics_features_dr24.parquet")
+    full_h5 = Path("/vol/dr24/dry_run_200.h5" if dry_run else "/vol/dr24/multiview_dr24_full.h5")
+    test_h5 = Path("/vol/dr24/dry_run_200_test.h5" if dry_run else "/vol/dr24/multiview_dr24_test.h5")
+    phys_parquet = Path(
+        "/vol/dr24/dry_run_200_physics.parquet" if dry_run else "/vol/dr24/physics_features_dr24.parquet"
+    )
 
     total_tces = merge_multiview_shards(shard_paths, full_h5)
 
-    # Verify zero kepid leakage on persisted HDF5 rows
+    # Verify zero NaN/Inf views and zero kepid leakage (Kepler-90/80/10 isolated)
     with h5py.File(full_h5, "r") as hf:
         h5_meta = pd.DataFrame(
             {
@@ -185,30 +215,51 @@ def merge_and_persist_dataset(batch_stats: list[dict[str, Any]]) -> dict[str, An
                 ],
             }
         )
-    assert_no_kepid_leakage(h5_meta, cfg["splits"]["mandatory_holdout_kepids"], split_col="split")
+        non_finite = {
+            k: int((~np.isfinite(hf[k][:])).sum())
+            for k in ["global_view", "local_view", "odd_view", "even_view", "secondary_view"]
+        }
+    if any(v > 0 for v in non_finite.values()):
+        raise AssertionError(f"Non-finite values detected in {full_h5}: {non_finite}")
+
+    holdout_kepids = [int(k) for k in cfg["splits"]["mandatory_holdout_kepids"]]
+    assert_no_kepid_leakage(h5_meta, holdout_kepids, split_col="split")
+    holdout_splits = (
+        h5_meta.loc[h5_meta["kepid"].isin(holdout_kepids), ["kepid", "split"]]
+        .drop_duplicates()
+        .to_dict("records")
+    )
 
     build_physics_table_from_h5(full_h5, phys_parquet)
     test_rows = extract_split_h5(full_h5, test_h5, splits=("test",))
 
-    # Persist catalog splits alongside dataset on Volume
-    shutil.copy2(
-        "/root/repo/data/processed/dr24_catalog_splits.parquet",
-        "/vol/dr24/dr24_catalog_splits.parquet",
-    )
+    if not dry_run:
+        shutil.copy2(
+            "/root/repo/data/processed/dr24_catalog_splits.parquet",
+            "/vol/dr24/dr24_catalog_splits.parquet",
+        )
 
     all_failures = [f for b in batch_stats for f in b.get("failures", [])]
+    total_elapsed = sum(float(b.get("elapsed_s", 0.0)) for b in batch_stats)
     split_counts = {str(k): int(v) for k, v in h5_meta["split"].value_counts().items()}
     class_counts = {str(k): int(v) for k, v in h5_meta["av_training_set"].value_counts().items()}
     test_sub = h5_meta.loc[h5_meta["split"] == "test"]
     test_class_counts = {str(k): int(v) for k, v in test_sub["av_training_set"].value_counts().items()}
 
     manifest = {
+        "dry_run": dry_run,
         "catalog_total_tces": int(len(splits_df)),
         "catalog_unique_kepids": int(splits_df["kepid"].nunique()),
         "downloaded_stars": sum(int(b["downloaded_stars"]) for b in batch_stats),
         "failed_stars": sum(int(b["failed_stars"]) for b in batch_stats),
         "processed_tces": int(total_tces),
         "skipped_tces": sum(int(b["skipped_tces"]) for b in batch_stats),
+        "non_finite_counts": non_finite,
+        "holdout_isolation_verified": holdout_splits,
+        "worker_cpu_seconds": round(total_elapsed, 2),
+        "avg_stars_per_worker_sec": round(
+            sum(int(b["downloaded_stars"]) for b in batch_stats) / max(total_elapsed, 1e-3), 3
+        ),
         "unique_stars_in_h5": int(h5_meta["kepid"].nunique()),
         "test_slice_tces": int(test_rows),
         "split_counts": split_counts,
@@ -219,9 +270,9 @@ def merge_and_persist_dataset(batch_stats: list[dict[str, Any]]) -> dict[str, An
         "physics_parquet_mb": round(phys_parquet.stat().st_size / (1024 * 1024), 2),
         "failed_star_samples": all_failures[:100],
     }
-    Path("/vol/dr24/stream_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest_out = "/vol/dr24/dry_run_200.manifest.json" if dry_run else "/vol/dr24/stream_manifest.json"
+    Path(manifest_out).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
-    # Clean up temporary shards once final HDF5 + physics table are verified
     shutil.rmtree(shard_dir, ignore_errors=True)
     volume.commit()
     return manifest
@@ -267,12 +318,12 @@ def _run_full_ablation_impl() -> dict[str, Any]:
         physics_parquet=phys_parquet if phys_parquet.exists() else None,
     )
 
-    # 2. Tune AstroNet-1D on Validation (class weighting & LR) so it's a fair baseline
+    # 2. Tune AstroNet-1D on Validation (BatchNorm + weight decay + class weighting & LR)
     astronet_cfg = "/root/repo/configs/astronet_baseline.yaml"
     sweep_candidates = [
-        {"lr": 1.0e-4, "use_pos_weight": False, "tag": "unweighted_lr1e-4"},
-        {"lr": 1.0e-4, "use_pos_weight": True, "tag": "posweight_lr1e-4"},
-        {"lr": 2.0e-4, "use_pos_weight": False, "tag": "unweighted_lr2e-4"},
+        {"lr": 1.0e-4, "use_pos_weight": False, "tag": "bn_unweighted_lr1e-4"},
+        {"lr": 1.0e-4, "use_pos_weight": True, "tag": "bn_posweight_lr1e-4"},
+        {"lr": 5.0e-5, "use_pos_weight": False, "tag": "bn_unweighted_lr5e-5"},
     ]
     best_cand = sweep_candidates[0]
     best_score = -1.0
@@ -291,7 +342,15 @@ def _run_full_ablation_impl() -> dict[str, Any]:
             warmup_epochs_override=2,
         )
         score = float(probe_meta["val_pr_auc"])
-        sweep_log.append({**cand, "val_pr_auc": score, "val_roc_auc": probe_meta["val_roc_auc"]})
+        sweep_log.append(
+            {
+                **cand,
+                "val_pr_auc": score,
+                "val_roc_auc": probe_meta["val_roc_auc"],
+                "val_optimal_threshold": probe_meta["val_optimal_threshold"],
+                "test_f1_val_tuned": probe_meta["test_f1_val_tuned"],
+            }
+        )
         if score > best_score:
             best_score = score
             best_cand = cand
@@ -378,6 +437,7 @@ def _run_full_ablation_impl() -> dict[str, Any]:
             for k, v in report["models"].items()
         },
         "pairwise_tests": report["pairwise_tests"],
+        "multiview_ablation_delta": report.get("multiview_ablation_delta"),
         "onnx_export": onnx_meta,
     }
     (art_dir / "ablation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -610,6 +670,7 @@ def finalize_ablation_cpu(
             for k, v in report["models"].items()
         },
         "pairwise_tests": report["pairwise_tests"],
+        "multiview_ablation_delta": report.get("multiview_ablation_delta"),
         "onnx_export": onnx_meta,
     }
     (art_dir / "ablation_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -630,9 +691,9 @@ def orchestrate_ablation_cpu() -> dict[str, Any]:
     baselines_call = run_baselines_cpu.spawn()
 
     sweep_candidates = [
-        {"lr": 1.0e-4, "use_pos_weight": False, "tag": "unweighted_lr1e-4"},
-        {"lr": 1.0e-4, "use_pos_weight": True, "tag": "posweight_lr1e-4"},
-        {"lr": 2.0e-4, "use_pos_weight": False, "tag": "unweighted_lr2e-4"},
+        {"lr": 1.0e-4, "use_pos_weight": False, "tag": "bn_unweighted_lr1e-4"},
+        {"lr": 1.0e-4, "use_pos_weight": True, "tag": "bn_posweight_lr1e-4"},
+        {"lr": 5.0e-5, "use_pos_weight": False, "tag": "bn_unweighted_lr5e-5"},
     ]
     probe_calls = [
         (
@@ -751,7 +812,25 @@ def main(
     limit_stars: int = 0,
     force_stream: bool = False,
 ) -> None:
-    """Run DR24 Modal streaming and/or GPU ablation."""
+    """Run DR24 Modal pre-flight dry-run, streaming, and/or GPU/CPU ablation."""
+    if stage == "dry-run":
+        existing = check_persisted_dataset.remote()
+        kepids = existing["kepids"]
+        holdouts = [11442793, 4852528, 11904151]
+        n_target = limit_stars if limit_stars > 0 else 200
+        dry_kepids = sorted(set(holdouts) | set(kepids[: max(1, n_target - len(holdouts))]))
+        bs = min(batch_size, 50)
+        batches = [
+            (idx, dry_kepids[i : i + bs], max_quarters, "dry_run_shards")
+            for idx, i in enumerate(range(0, len(dry_kepids), bs))
+        ]
+        print(f"Pre-flight 200-star dry run: {len(dry_kepids)} stars across {len(batches)} batches...")
+        batch_stats = list(stream_star_batch.starmap(batches))
+        manifest = merge_and_persist_dataset.remote(batch_stats, dry_run=True)
+        print("\n=== PRE-FLIGHT DRY RUN MANIFEST ===")
+        print(json.dumps(manifest, indent=2))
+        return
+
     if stage in {"all", "stream"}:
         existing = check_persisted_dataset.remote()
         if existing["exists"] and not force_stream:
