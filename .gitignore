@@ -11,6 +11,8 @@ build/
 data/raw/
 data/cache/
 data/processed/astronet_dr24_views.h5
+data/processed/multiview_dr24_full.h5
+data/processed/physics_features_dr24.parquet
 *.fits
 *.fits.gz
 *.tfrecord*
