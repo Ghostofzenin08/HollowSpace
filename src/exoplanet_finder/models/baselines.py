@@ -70,15 +70,21 @@ def train_and_evaluate_baselines(
     split_col: str = "split",
     seed: int = 42,
     physics_parquet: str | Path | None = None,
+    splits_cache: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Train Dummy, Logistic Regression, and LightGBM baselines on identical splits."""
     set_seed(seed)
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=True)
-    val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=True)
-    test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=True)
+    if splits_cache is not None:
+        train_data = splits_cache["train"]
+        val_data = splits_cache["val"]
+        test_data = splits_cache["test"]
+    else:
+        train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=True)
+        val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=True)
+        test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=True)
 
     physics_lookup: pd.DataFrame | None = None
     if physics_parquet is not None and Path(physics_parquet).exists():
@@ -144,7 +150,7 @@ def train_and_evaluate_baselines(
         n_estimators=500,
         learning_rate=0.03,
         num_leaves=15,
-        min_child_samples=max(5, len(y_train) // 40),
+        min_child_samples=max(2, len(y_train) // 40),
         subsample=0.8,
         colsample_bytree=0.8,
         scale_pos_weight=scale_pos_weight,
