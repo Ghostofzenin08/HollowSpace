@@ -493,6 +493,143 @@ def write_multiview_h5(
     tmp_path.replace(out_path)
 
 
+VIEW_KEYS = ("global_view", "local_view", "odd_view", "even_view", "secondary_view")
+META_STR_KEYS = ("tce_id", "av_training_set", "split", "random_tce_split")
+SCALAR_FLOAT_KEYS = ("tce_period", "tce_duration", "tce_depth", "tce_model_snr")
+
+
+def records_to_multiview_arrays(records: list[dict[str, Any]]) -> dict[str, np.ndarray]:
+    """Convert sorted TCE view records into compact non-pickled NumPy arrays with finite checks."""
+    if not records:
+        raise ValueError("Cannot convert empty record list to arrays.")
+    sorted_recs = sorted(records, key=lambda r: (int(r["kepid"]), str(r["tce_id"])))
+    arrays: dict[str, np.ndarray] = {
+        "tce_id": np.asarray([str(r["tce_id"]) for r in sorted_recs], dtype=str),
+        "kepid": np.asarray([int(r["kepid"]) for r in sorted_recs], dtype=np.int64),
+        "label": np.asarray([int(r["label"]) for r in sorted_recs], dtype=np.int64),
+        "av_training_set": np.asarray([str(r["av_training_set"]) for r in sorted_recs], dtype=str),
+        "split": np.asarray([str(r["split"]) for r in sorted_recs], dtype=str),
+        "random_tce_split": np.asarray(
+            [str(r.get("random_tce_split", r["split"])) for r in sorted_recs], dtype=str
+        ),
+    }
+    for fkey in SCALAR_FLOAT_KEYS:
+        arrays[fkey] = np.asarray([np.float32(r.get(fkey, np.nan)) for r in sorted_recs], dtype=np.float32)
+    for vkey in VIEW_KEYS:
+        arr = np.stack([np.asarray(r[vkey], dtype=np.float32) for r in sorted_recs], axis=0)
+        if not bool(np.all(np.isfinite(arr))):
+            n_bad = int((~np.isfinite(arr)).sum())
+            raise ValueError(f"Non-finite values detected in {vkey}: {n_bad}")
+        arrays[vkey] = arr
+    return arrays
+
+
+def write_multiview_npz(
+    out_path: Path,
+    data: list[dict[str, Any]] | dict[str, np.ndarray],
+) -> dict[str, np.ndarray]:
+    """Atomically write compact float32 multi-view arrays + metadata to uncompressed NPZ."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    arrays = records_to_multiview_arrays(data) if isinstance(data, list) else data
+    tmp_path = out_path.with_suffix(".npz.tmp")
+    with tmp_path.open("wb") as handle:
+        np.savez(handle, **arrays)
+    tmp_path.replace(out_path)
+    return arrays
+
+
+def read_multiview_npz(npz_path: Path) -> dict[str, np.ndarray]:
+    """Read an uncompressed or compressed `.npz` multi-view archive without pickling."""
+    with np.load(npz_path, allow_pickle=False) as hf:
+        return {k: hf[k] for k in hf.files}
+
+
+def merge_multiview_npz_shards(shard_paths: list[Path], out_path: Path) -> dict[str, np.ndarray]:
+    """Merge resumable `.npz` shard files into one deduplicated, sorted multi-view `.npz` archive."""
+    chunks: list[dict[str, np.ndarray]] = []
+    for sp in sorted(shard_paths):
+        if sp.exists():
+            chunks.append(read_multiview_npz(sp))
+    if not chunks:
+        raise RuntimeError("No records found across NPZ shards to merge.")
+
+    keys = list(chunks[0].keys())
+    merged: dict[str, np.ndarray] = {
+        k: np.concatenate([c[k] for c in chunks], axis=0) for k in keys
+    }
+    # Deduplicate by tce_id (keeping latest occurrence) and sort deterministically by (kepid, tce_id)
+    seen: dict[str, int] = {}
+    for idx, tid in enumerate(merged["tce_id"]):
+        seen[str(tid)] = idx
+    keep_idx = list(seen.values())
+    keep_idx.sort(key=lambda i: (int(merged["kepid"][i]), str(merged["tce_id"][i])))
+    idx_arr = np.asarray(keep_idx, dtype=np.int64)
+    sorted_arrays = {k: merged[k][idx_arr] for k in keys}
+    for vkey in VIEW_KEYS:
+        if not bool(np.all(np.isfinite(sorted_arrays[vkey]))):
+            n_bad = int((~np.isfinite(sorted_arrays[vkey])).sum())
+            raise AssertionError(f"Non-finite values detected in merged {vkey}: {n_bad}")
+    return write_multiview_npz(out_path, sorted_arrays)
+
+
+def build_metadata_table_from_arrays(arrays: dict[str, np.ndarray]) -> pd.DataFrame:
+    """Build catalog metadata DataFrame aligned row-for-row with a multi-view archive."""
+    data: dict[str, Any] = {
+        "row_idx": np.arange(len(arrays["tce_id"]), dtype=np.int64),
+        "tce_id": np.asarray(arrays["tce_id"]).astype(str),
+        "kepid": np.asarray(arrays["kepid"], dtype=np.int64),
+        "label": np.asarray(arrays["label"], dtype=np.int64),
+        "av_training_set": np.asarray(arrays["av_training_set"]).astype(str),
+        "split": np.asarray(arrays["split"]).astype(str),
+    }
+    if "random_tce_split" in arrays:
+        data["random_tce_split"] = np.asarray(arrays["random_tce_split"]).astype(str)
+    for fkey in SCALAR_FLOAT_KEYS:
+        if fkey in arrays:
+            data[fkey] = np.asarray(arrays[fkey], dtype=np.float32)
+    return pd.DataFrame(data)
+
+
+def build_physics_table_from_arrays(
+    arrays: dict[str, np.ndarray],
+    output_parquet: Path,
+) -> Path:
+    """Compute physics features from in-memory float32 view arrays and write Parquet."""
+    dur_phase = (
+        (np.asarray(arrays["tce_duration"], dtype=np.float64) / 24.0)
+        / np.maximum(np.asarray(arrays["tce_period"], dtype=np.float64), 1e-4)
+        if "tce_duration" in arrays and "tce_period" in arrays
+        else None
+    )
+    feats_df = extract_feature_matrix(
+        np.asarray(arrays["global_view"], dtype=np.float32),
+        np.asarray(arrays["local_view"], dtype=np.float32),
+        odd_views=np.asarray(arrays["odd_view"], dtype=np.float32) if "odd_view" in arrays else None,
+        even_views=np.asarray(arrays["even_view"], dtype=np.float32) if "even_view" in arrays else None,
+        secondary_views=(
+            np.asarray(arrays["secondary_view"], dtype=np.float32) if "secondary_view" in arrays else None
+        ),
+        transit_durations_phase=dur_phase,
+    )
+    for col in feats_df.columns:
+        feats_df[col] = feats_df[col].astype(np.float32)
+
+    meta_df = pd.DataFrame(
+        {
+            "tce_id": np.asarray(arrays["tce_id"]).astype(str),
+            "kepid": np.asarray(arrays["kepid"], dtype=np.int64),
+            "label": np.asarray(arrays["label"], dtype=np.int64),
+            "av_training_set": np.asarray(arrays["av_training_set"]).astype(str),
+            "split": np.asarray(arrays["split"]).astype(str),
+        }
+    )
+    out_df = pd.concat([meta_df, feats_df], axis=1)
+    output_parquet.parent.mkdir(parents=True, exist_ok=True)
+    out_df.to_parquet(output_parquet, index=False)
+    logger.info("Saved physics feature table (%d rows x %d cols) to %s", len(out_df), out_df.shape[1], output_parquet)
+    return output_parquet
+
+
 def _read_h5_records(h5_path: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     with h5py.File(h5_path, "r") as hf:
@@ -564,48 +701,22 @@ def extract_split_h5(full_h5: Path, out_h5: Path, splits: tuple[str, ...] = ("te
 def build_physics_table_from_h5(h5_path: Path, output_parquet: Path) -> Path:
     """Precompute physics features from HDF5 float32 views and save as compact Parquet."""
     with h5py.File(h5_path, "r") as hf:
-        tce_id = [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in hf["tce_id"][:]]
-        kepid = hf["kepid"][:].astype(np.int64)
-        label = hf["label"][:].astype(np.int64)
-        av_cls = [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in hf["av_training_set"][:]]
-        split = [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in hf["split"][:]]
-        g = hf["global_view"][:].astype(np.float32)
-        loc = hf["local_view"][:].astype(np.float32)
-        odd = hf["odd_view"][:].astype(np.float32) if "odd_view" in hf else None
-        even = hf["even_view"][:].astype(np.float32) if "even_view" in hf else None
-        sec = hf["secondary_view"][:].astype(np.float32) if "secondary_view" in hf else None
-        dur_phase = (
-            (hf["tce_duration"][:].astype(np.float64) / 24.0)
-            / np.maximum(hf["tce_period"][:].astype(np.float64), 1e-4)
-            if "tce_duration" in hf and "tce_period" in hf
-            else None
-        )
-
-    feats_df = extract_feature_matrix(
-        g,
-        loc,
-        odd_views=odd,
-        even_views=even,
-        secondary_views=sec,
-        transit_durations_phase=dur_phase,
-    )
-    for col in feats_df.columns:
-        feats_df[col] = feats_df[col].astype(np.float32)
-
-    meta_df = pd.DataFrame(
-        {
-            "tce_id": tce_id,
-            "kepid": kepid,
-            "label": label,
-            "av_training_set": av_cls,
-            "split": split,
+        arrays: dict[str, np.ndarray] = {
+            "tce_id": np.asarray([x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in hf["tce_id"][:]], dtype=str),
+            "kepid": hf["kepid"][:].astype(np.int64),
+            "label": hf["label"][:].astype(np.int64),
+            "av_training_set": np.asarray(
+                [x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in hf["av_training_set"][:]],
+                dtype=str,
+            ),
+            "split": np.asarray([x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in hf["split"][:]], dtype=str),
+            "global_view": hf["global_view"][:].astype(np.float32),
+            "local_view": hf["local_view"][:].astype(np.float32),
         }
-    )
-    out_df = pd.concat([meta_df, feats_df], axis=1)
-    output_parquet.parent.mkdir(parents=True, exist_ok=True)
-    out_df.to_parquet(output_parquet, index=False)
-    logger.info("Saved physics feature table (%d rows x %d cols) to %s", len(out_df), out_df.shape[1], output_parquet)
-    return output_parquet
+        for opt in ("odd_view", "even_view", "secondary_view", "tce_duration", "tce_period"):
+            if opt in hf:
+                arrays[opt] = hf[opt][:].astype(np.float32)
+    return build_physics_table_from_arrays(arrays, output_parquet)
 
 
 def build_multiview_hdf5_from_mast(
