@@ -13,6 +13,11 @@ data/cache/
 data/processed/astronet_dr24_views.h5
 data/processed/multiview_dr24_full.h5
 data/processed/physics_features_dr24.parquet
+data/processed/dr24_stage1/
+dr24_5view.npz
+dr24_metadata.parquet
+dr24_physics.parquet
+dr24_artifacts.zip
 *.fits
 *.fits.gz
 *.tfrecord*
