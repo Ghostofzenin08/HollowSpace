@@ -1,0 +1,349 @@
+{
+  "data_path": "/kaggle/input/datasets/oldestdream08/hollowspace-dr24-stage1/dr24_5view.npz",
+  "device": "2x Tesla T4",
+  "amp_fp16": true,
+  "batch_size": 256,
+  "epochs": 40,
+  "ensemble_size": 5,
+  "elapsed_seconds": 1347.3,
+  "winning_model": "astroresnet_1d",
+  "astronet_sweep": [
+    {
+      "lr": 0.0001,
+      "use_pos_weight": false,
+      "tag": "bn_unweighted_lr1e-4",
+      "val_pr_auc": 0.9158486745886114,
+      "val_roc_auc": 0.9770935570318761,
+      "val_optimal_threshold": 0.63,
+      "test_f1_val_tuned": 0.8587105624142661
+    },
+    {
+      "lr": 0.0001,
+      "use_pos_weight": true,
+      "tag": "bn_posweight_lr1e-4",
+      "val_pr_auc": 0.9170257418172938,
+      "val_roc_auc": 0.9773530485662518,
+      "val_optimal_threshold": 0.315,
+      "test_f1_val_tuned": 0.8618925831202046
+    },
+    {
+      "lr": 5e-05,
+      "use_pos_weight": false,
+      "tag": "bn_unweighted_lr5e-5",
+      "val_pr_auc": 0.9227181555737234,
+      "val_roc_auc": 0.9783772363921951,
+      "val_optimal_threshold": 0.605,
+      "test_f1_val_tuned": 0.8811748998664887
+    }
+  ],
+  "astronet_selected": {
+    "lr": 5e-05,
+    "use_pos_weight": false,
+    "tag": "bn_unweighted_lr5e-5"
+  },
+  "dataset_summary": {
+    "n_test_tces": 1572,
+    "n_test_kepids": 983,
+    "N_PC": 359,
+    "N_AFP": 959,
+    "N_NTP": 254
+  },
+  "models": {
+    "dummy_stratified": {
+      "pr_auc": 0.22943819469789892,
+      "roc_auc": 0.5029680779485012,
+      "f1_at_05": 0.23480662983425415,
+      "f1_val_tuned": 0.23480662983425415,
+      "ece": 0.3524173027989822,
+      "brier_score": 0.3524173027989822,
+      "recall_at_90_prec": 0.0,
+      "precision_at_100": 0.23,
+      "calibration_summary": null
+    },
+    "logistic_regression_views": {
+      "pr_auc": 0.7706180850280007,
+      "roc_auc": 0.917102788500621,
+      "f1_at_05": 0.7325581395348837,
+      "f1_val_tuned": 0.714987714987715,
+      "ece": 0.03181610299841431,
+      "brier_score": 0.09156690067921379,
+      "recall_at_90_prec": 0.32590529247910865,
+      "precision_at_100": 0.9,
+      "calibration_summary": null
+    },
+    "lightgbm_physics": {
+      "pr_auc": 0.9515914934119423,
+      "roc_auc": 0.9815508408214629,
+      "f1_at_05": 0.9162162162162162,
+      "f1_val_tuned": 0.9142091152815014,
+      "ece": 0.014982277845808216,
+      "brier_score": 0.034099649728823345,
+      "recall_at_90_prec": 0.9303621169916435,
+      "precision_at_100": 1.0,
+      "calibration_summary": null
+    },
+    "astronet_1d": {
+      "pr_auc": 0.9498925713904407,
+      "roc_auc": 0.9803590168715424,
+      "f1_at_05": 0.8835978835978836,
+      "f1_val_tuned": 0.8675324675324675,
+      "ece": 0.052508532303046564,
+      "brier_score": 0.04527772598409963,
+      "recall_at_90_prec": 0.8774373259052924,
+      "precision_at_100": 1.0,
+      "calibration_summary": {
+        "calibration_method": "temperature",
+        "temperature": 0.8501102053982886,
+        "calibration_bias": 0.0,
+        "val_calibration": {
+          "nll_uncal": 0.17992086143201247,
+          "nll_cal": 0.17598575748735118,
+          "ece_uncal": 0.05846090578976938,
+          "ece_cal": 0.046843876389217984,
+          "brier_uncal": 0.04560748633305846,
+          "brier_cal": 0.045354314262190894
+        },
+        "test_calibration": {
+          "nll_uncal": 0.1852553055206093,
+          "nll_cal": 0.18447960235765712,
+          "ece_uncal": 0.06322729722086308,
+          "ece_cal": 0.05250853231537349,
+          "brier_uncal": 0.045464169028334826,
+          "brier_cal": 0.04527772598809225
+        },
+        "n_params": 10585057
+      }
+    },
+    "astroresnet_1d_2view": {
+      "pr_auc": 0.9574912447335291,
+      "roc_auc": 0.9855029198538581,
+      "f1_at_05": 0.9013698630136986,
+      "f1_val_tuned": 0.8980132450331125,
+      "ece": 0.011000383332836972,
+      "brier_score": 0.03335936804819552,
+      "recall_at_90_prec": 0.9108635097493036,
+      "precision_at_100": 1.0,
+      "calibration_summary": {
+        "calibration_method": "temperature",
+        "temperature": 0.9468895082239986,
+        "calibration_bias": 0.0,
+        "val_calibration": {
+          "nll_uncal": 0.1181118629185688,
+          "nll_cal": 0.11791487987406038,
+          "ece_uncal": 0.01347837284154288,
+          "ece_cal": 0.012464749970494134,
+          "brier_uncal": 0.03617005998540532,
+          "brier_cal": 0.03626033834386571
+        },
+        "test_calibration": {
+          "nll_uncal": 0.12321039123078069,
+          "nll_cal": 0.12389584708221124,
+          "ece_uncal": 0.012743938768847647,
+          "ece_cal": 0.011000383209880196,
+          "brier_uncal": 0.03336808582792421,
+          "brier_cal": 0.033359368003452426
+        },
+        "n_params": 536481
+      }
+    },
+    "astroresnet_1d": {
+      "pr_auc": 0.9596156196458134,
+      "roc_auc": 0.9869427534118544,
+      "f1_at_05": 0.9013698630136986,
+      "f1_val_tuned": 0.9011857707509882,
+      "ece": 0.013234790722717925,
+      "brier_score": 0.03337511149092197,
+      "recall_at_90_prec": 0.9025069637883009,
+      "precision_at_100": 0.99,
+      "calibration_summary": {
+        "calibration_method": "temperature",
+        "temperature": 0.9020366684957266,
+        "calibration_bias": 0.0,
+        "val_calibration": {
+          "nll_uncal": 0.11138262776195883,
+          "nll_cal": 0.11074355073051272,
+          "ece_uncal": 0.0155488146310084,
+          "ece_cal": 0.013178643066475568,
+          "brier_uncal": 0.034663062757688975,
+          "brier_cal": 0.0348552556762961
+        },
+        "test_calibration": {
+          "nll_uncal": 0.1197951992698866,
+          "nll_cal": 0.12094360186723686,
+          "ece_uncal": 0.01172682406167044,
+          "ece_cal": 0.013234790776622625,
+          "brier_uncal": 0.03328245593639447,
+          "brier_cal": 0.0333751115835126
+        },
+        "n_params": 563777
+      }
+    }
+  },
+  "pairwise_tests": {
+    "astroresnet_1d_vs_logistic_regression_views": {
+      "mean_diff_b_minus_a": 0.18745023922569806,
+      "ci_low": 0.1437056465716761,
+      "ci_high": 0.23617109283556317,
+      "p_value": 0.0
+    },
+    "astroresnet_1d_vs_lightgbm_physics": {
+      "mean_diff_b_minus_a": 0.00801625923945694,
+      "ci_low": -0.004682950836714794,
+      "ci_high": 0.0211898295952794,
+      "p_value": 0.254
+    },
+    "astroresnet_1d_vs_astronet_1d": {
+      "mean_diff_b_minus_a": 0.009944939522797376,
+      "ci_low": 0.001557630826113418,
+      "ci_high": 0.019330335922087098,
+      "p_value": 0.014
+    },
+    "astroresnet_1d_vs_astroresnet_1d_2view": {
+      "mean_diff_b_minus_a": 0.0020954072116545863,
+      "ci_low": -0.003064444886821077,
+      "ci_high": 0.00823287081425792,
+      "p_value": 0.466
+    }
+  },
+  "multiview_ablation_delta": {
+    "pr_auc_2view": 0.9574912447335291,
+    "pr_auc_5view": 0.9596156196458134,
+    "pr_auc_delta": 0.0021243749122843436,
+    "roc_auc_2view": 0.9855029198538581,
+    "roc_auc_5view": 0.9869427534118544,
+    "roc_auc_delta": 0.0014398335579963728,
+    "afp_count": 959,
+    "afp_rejection_2view": 0.9572471324296142,
+    "afp_rejection_5view": 0.9572471324296142,
+    "afp_rejection_delta": 0.0,
+    "afp_additional_rejected": 0,
+    "ntp_rejection_2view": 0.9960629921259843,
+    "ntp_rejection_5view": 0.9960629921259843,
+    "ntp_rejection_delta": 0.0,
+    "pc_recovery_2view": 0.9164345403899722,
+    "pc_recovery_5view": 0.9164345403899722,
+    "pc_recovery_delta": 0.0,
+    "ece_2view": 0.011000383332836972,
+    "ece_5view": 0.013234790722717925,
+    "brier_2view": 0.03335936804819552,
+    "brier_5view": 0.03337511149092197
+  },
+  "onnx_export": {
+    "model_config": {
+      "name": "astroresnet_1d",
+      "global_bins": 2001,
+      "local_bins": 201,
+      "use_multiview": true,
+      "global_channels": [
+        16,
+        32,
+        64,
+        128,
+        128
+      ],
+      "local_channels": [
+        16,
+        32,
+        64
+      ],
+      "secondary_channels": [
+        16,
+        32
+      ],
+      "kernel_size": 5,
+      "dropout": 0.3,
+      "head_dims": [
+        256,
+        128
+      ]
+    },
+    "onnx_files": [
+      "member_00.onnx",
+      "member_01.onnx",
+      "member_02.onnx",
+      "member_03.onnx",
+      "member_04.onnx"
+    ],
+    "calibration_method": "temperature",
+    "temperature": 0.9020366684957266,
+    "calibration_bias": 0.0,
+    "use_multiview": true,
+    "opset": 17,
+    "max_parity_diff": 5.7220458984375e-06,
+    "single_member_latency_ms": 2.644,
+    "n_parity_samples": 512,
+    "batch_max_logit_diff": 4.76837158203125e-06,
+    "batch_max_prob_diff": 2.980232238769531e-07,
+    "onnx_parity_pr_auc": 0.9379086493204616,
+    "onnx_parity_ece": 0.026757914558337377,
+    "onnx_parity_brier": 0.04456455365336137
+  },
+  "showcase_holdout_onnx": [
+    {
+      "tce_id": "4852528_01",
+      "kepid": 4852528,
+      "av_training_set": "PC",
+      "tce_period": 7.053540229797363,
+      "probability": 0.9412,
+      "std_member_prob": 0.0167
+    },
+    {
+      "tce_id": "4852528_02",
+      "kepid": 4852528,
+      "av_training_set": "PC",
+      "tce_period": 9.521659851074219,
+      "probability": 0.9744,
+      "std_member_prob": 0.0097
+    },
+    {
+      "tce_id": "4852528_03",
+      "kepid": 4852528,
+      "av_training_set": "PC",
+      "tce_period": 3.0721399784088135,
+      "probability": 0.9325,
+      "std_member_prob": 0.0243
+    },
+    {
+      "tce_id": "4852528_04",
+      "kepid": 4852528,
+      "av_training_set": "PC",
+      "tce_period": 0.9867820143699646,
+      "probability": 0.7565,
+      "std_member_prob": 0.1663
+    },
+    {
+      "tce_id": "4852528_05",
+      "kepid": 4852528,
+      "av_training_set": "PC",
+      "tce_period": 4.645370006561279,
+      "probability": 0.9722,
+      "std_member_prob": 0.0112
+    },
+    {
+      "tce_id": "11442793_01",
+      "kepid": 11442793,
+      "av_training_set": "PC",
+      "tce_period": 331.6029968261719,
+      "probability": 0.0983,
+      "std_member_prob": 0.1491
+    },
+    {
+      "tce_id": "11904151_01",
+      "kepid": 11904151,
+      "av_training_set": "PC",
+      "tce_period": 45.2943000793457,
+      "probability": 0.9817,
+      "std_member_prob": 0.0058
+    },
+    {
+      "tce_id": "11904151_02",
+      "kepid": 11904151,
+      "av_training_set": "PC",
+      "tce_period": 0.8374789953231812,
+      "probability": 0.5545,
+      "std_member_prob": 0.1825
+    }
+  ],
+  "artifacts_zip": "/kaggle/working/dr24_artifacts.zip",
+  "artifacts_zip_mb": 30.18
+}
