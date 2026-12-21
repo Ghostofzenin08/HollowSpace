@@ -27,6 +27,7 @@ def export_ensemble_to_onnx(
     opset: int = 17,
     h5_path: str | Path | None = None,
     parity_samples: int = 256,
+    test_data_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Export all members of a PyTorch ensemble to ONNX and verify numerical parity."""
     ckpt_dir = Path(checkpoint_dir)
@@ -100,8 +101,12 @@ def export_ensemble_to_onnx(
     cal_bias = float(meta.get("calibration_bias", 0.0))
 
     batch_parity: dict[str, Any] = {}
-    if h5_path is not None and Path(h5_path).exists():
-        test_data = load_h5_split(h5_path, "test", split_col="split", use_multiview=use_mv)
+    if test_data_override is not None or (h5_path is not None and Path(h5_path).exists()):
+        test_data = (
+            test_data_override
+            if test_data_override is not None
+            else load_h5_split(h5_path, "test", split_col="split", use_multiview=use_mv)
+        )
         n_total = len(test_data["label"])
         n_chk = min(int(parity_samples), n_total) if parity_samples > 0 else n_total
         if n_chk > 0:
