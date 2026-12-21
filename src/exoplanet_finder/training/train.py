@@ -109,10 +109,11 @@ def train_single_member(
     )
     val_ds = ExoplanetViewDataset(val_data, is_train=False, use_multiview=use_mv)
 
+    pin_mem = device.type == "cuda"
     batch_size = min(int(tr_cfg.get("batch_size", 64)), max(4, len(train_ds)))
     drop_last = len(train_ds) > batch_size and (len(train_ds) % batch_size) == 1
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=drop_last)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=drop_last, pin_memory=pin_mem)
+    val_loader = DataLoader(val_ds, batch_size=max(64, batch_size), shuffle=False, pin_memory=pin_mem)
 
     model = build_model(model_cfg).to(device)
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -159,7 +160,7 @@ def train_single_member(
             y = batch["label"].to(device)
 
             optimizer.zero_grad(set_to_none=True)
-            with torch.amp.autocast("cuda", enabled=use_amp):
+            with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 logits = model(g, loc, sec)
                 loss = criterion(logits, y)
             scaler.scale(loss).backward()
@@ -491,6 +492,7 @@ def train_ensemble(
     split_col: str = "split",
     epochs_override: int | None = None,
     ensemble_size_override: int | None = None,
+    batch_size_override: int | None = None,
     checkpoint_dir_override: str | Path | None = None,
     lr_override: float | None = None,
     use_pos_weight_override: bool | None = None,
@@ -499,12 +501,14 @@ def train_ensemble(
     warmup_epochs_override: int | None = None,
     lr_schedule_override: str | None = None,
     calibration_override: str | None = None,
+    splits_cache: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Train K independently seeded 1D CNNs, calibrate on Val, and score Test."""
     cfg = _resolve_training_config(
         config_path,
         epochs_override=epochs_override,
         ensemble_size_override=ensemble_size_override,
+        batch_size_override=batch_size_override,
         lr_override=lr_override,
         use_pos_weight_override=use_pos_weight_override,
         pos_weight_scale_override=pos_weight_scale_override,
@@ -518,9 +522,14 @@ def train_ensemble(
     logger.info("Training %s on device=%s (split_col=%s)", cfg["model"]["name"], device, split_col)
 
     use_mv_req = bool(cfg["model"].get("use_multiview", False))
-    train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=use_mv_req)
-    val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=use_mv_req)
-    test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=use_mv_req)
+    if splits_cache is not None:
+        train_data = splits_cache["train"]
+        val_data = splits_cache["val"]
+        test_data = splits_cache["test"]
+    else:
+        train_data = load_h5_split(h5_path, "train", split_col=split_col, use_multiview=use_mv_req)
+        val_data = load_h5_split(h5_path, "val", split_col=split_col, use_multiview=use_mv_req)
+        test_data = load_h5_split(h5_path, "test", split_col=split_col, use_multiview=use_mv_req)
 
     actual_mv = bool(use_mv_req and train_data.get("has_multiview", False))
     cfg["model"]["use_multiview"] = actual_mv
@@ -530,11 +539,13 @@ def train_ensemble(
 
     base_seed = int(cfg["training"].get("seed", 42))
     ensemble_size = int(cfg["training"].get("ensemble_size", 5))
+    eval_bs = max(64, int(cfg["training"].get("batch_size", 64)))
+    pin_mem = device.type == "cuda"
 
     val_ds = ExoplanetViewDataset(val_data, is_train=False, use_multiview=actual_mv)
     test_ds = ExoplanetViewDataset(test_data, is_train=False, use_multiview=actual_mv)
-    val_loader = DataLoader(val_ds, batch_size=64, shuffle=False)
-    test_loader = DataLoader(test_ds, batch_size=64, shuffle=False)
+    val_loader = DataLoader(val_ds, batch_size=eval_bs, shuffle=False, pin_memory=pin_mem)
+    test_loader = DataLoader(test_ds, batch_size=eval_bs, shuffle=False, pin_memory=pin_mem)
 
     val_logits_list: list[np.ndarray] = []
     test_logits_list: list[np.ndarray] = []
@@ -588,6 +599,7 @@ def main() -> None:
     parser.add_argument("--split-col", default="split")
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--ensemble-size", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--checkpoint-dir", default=None)
     parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--use-pos-weight", choices=["true", "false"], default=None)
@@ -604,6 +616,7 @@ def main() -> None:
         split_col=args.split_col,
         epochs_override=args.epochs,
         ensemble_size_override=args.ensemble_size,
+        batch_size_override=args.batch_size,
         checkpoint_dir_override=args.checkpoint_dir,
         lr_override=args.lr,
         use_pos_weight_override=pw_override,
