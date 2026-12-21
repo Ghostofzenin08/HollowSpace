@@ -26,12 +26,14 @@ def plot_pr_roc_calibration(
 ) -> Path:
     """Plot side-by-side Precision-Recall, ROC, and Calibration curves across models."""
     fig, axes = plt.subplots(1, 3, figsize=(16.5, 5.0), dpi=150)
-    colors = ["#7f8c8d", "#3498db", "#2ecc71", "#e67e22", "#9b59b6"]
+    colors = ["#7f8c8d", "#3498db", "#2ecc71", "#e67e22", "#9b59b6", "#c0392b"]
 
     for idx, (name, (y_true, y_prob)) in enumerate(model_preds.items()):
         c = colors[idx % len(colors)]
         y = np.asarray(y_true, dtype=np.int64)
         p = np.asarray(y_prob, dtype=np.float64)
+        if len(np.unique(y)) < 2:
+            continue
 
         prec, rec, _ = precision_recall_curve(y, p)
         ap = average_precision_score(y, p)
@@ -42,7 +44,11 @@ def plot_pr_roc_calibration(
         axes[1].plot(fpr, tpr, lw=2.0, color=c, label=f"{name} (AUC={auc:.3f})")
 
         if name != "dummy_stratified":
-            frac_pos, mean_pred = calibration_curve(y, np.clip(p, 0, 1), n_bins=8, strategy="quantile")
+            n_bins = min(8, max(2, len(y) // 2))
+            try:
+                frac_pos, mean_pred = calibration_curve(y, np.clip(p, 0, 1), n_bins=n_bins, strategy="quantile")
+            except ValueError:
+                frac_pos, mean_pred = calibration_curve(y, np.clip(p, 0, 1), n_bins=n_bins, strategy="uniform")
             axes[2].plot(mean_pred, frac_pos, marker="o", lw=1.8, color=c, label=name)
 
     # Mark Shallue & Vanderburg (2018) published reference operating point (Fig 6: R=0.95 @ P=0.90)
