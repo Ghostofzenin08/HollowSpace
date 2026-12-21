@@ -11,14 +11,108 @@ import torch
 from torch.utils.data import Dataset
 
 
+def _decode_str_array(arr: np.ndarray) -> np.ndarray:
+    return np.asarray([x.decode("utf-8") if isinstance(x, bytes) else str(x) for x in arr])
+
+
+def load_multiview_archive(data_path: str | Path) -> dict[str, Any]:
+    """Load an entire `.npz` or `.h5` multi-view dataset directly into RAM."""
+    path = Path(data_path)
+    suffix = path.suffix.lower()
+    if suffix == ".npz":
+        archive: dict[str, Any] = {}
+        with np.load(path, allow_pickle=False) as npz:
+            for key in npz.files:
+                val = npz[key]
+                if key in {"tce_id", "av_training_set", "split", "random_tce_split"}:
+                    archive[key] = _decode_str_array(val)
+                elif key in {"kepid", "label"}:
+                    archive[key] = val.astype(np.int64)
+                else:
+                    archive[key] = val.astype(np.float32)
+        archive["has_multiview"] = bool("odd_view" in archive and "even_view" in archive and "secondary_view" in archive)
+        return archive
+
+    with h5py.File(path, "r") as hf:
+        has_mv = bool(hf.attrs.get("has_multiview", False)) and "odd_view" in hf
+        archive = {
+            "tce_id": _decode_str_array(hf["tce_id"][:]),
+            "kepid": hf["kepid"][:].astype(np.int64),
+            "label": hf["label"][:].astype(np.int64),
+            "av_training_set": _decode_str_array(hf["av_training_set"][:]),
+            "split": _decode_str_array(hf["split"][:]),
+            "global_view": hf["global_view"][:].astype(np.float32),
+            "local_view": hf["local_view"][:].astype(np.float32),
+            "has_multiview": has_mv,
+        }
+        if "random_tce_split" in hf:
+            archive["random_tce_split"] = _decode_str_array(hf["random_tce_split"][:])
+        for opt_col in ["tce_period", "tce_duration", "tce_depth", "tce_model_snr"]:
+            if opt_col in hf:
+                archive[opt_col] = hf[opt_col][:].astype(np.float32)
+        if has_mv:
+            archive["odd_view"] = hf["odd_view"][:].astype(np.float32)
+            archive["even_view"] = hf["even_view"][:].astype(np.float32)
+            archive["secondary_view"] = hf["secondary_view"][:].astype(np.float32)
+    return archive
+
+
+def slice_split_from_archive(
+    archive: dict[str, Any],
+    split_name: str,
+    split_col: str = "split",
+    use_multiview: bool = True,
+) -> dict[str, Any]:
+    """Slice a single split (train/val/test) from an in-RAM dataset archive."""
+    splits = np.asarray(archive[split_col])
+    idx = np.where(splits == split_name)[0]
+    has_mv = bool(archive.get("has_multiview", False)) and "odd_view" in archive
+    out: dict[str, Any] = {
+        "tce_id": np.asarray(archive["tce_id"])[idx],
+        "kepid": np.asarray(archive["kepid"], dtype=np.int64)[idx],
+        "label": np.asarray(archive["label"], dtype=np.int64)[idx],
+        "av_training_set": np.asarray(archive["av_training_set"])[idx],
+        "global_view": np.asarray(archive["global_view"], dtype=np.float32)[idx],
+        "local_view": np.asarray(archive["local_view"], dtype=np.float32)[idx],
+        "has_multiview": has_mv and use_multiview,
+    }
+    for opt_col in ["tce_period", "tce_duration", "tce_depth", "tce_model_snr"]:
+        if opt_col in archive:
+            out[opt_col] = np.asarray(archive[opt_col], dtype=np.float32)[idx]
+    if has_mv and use_multiview:
+        out["odd_view"] = np.asarray(archive["odd_view"], dtype=np.float32)[idx]
+        out["even_view"] = np.asarray(archive["even_view"], dtype=np.float32)[idx]
+        out["secondary_view"] = np.asarray(archive["secondary_view"], dtype=np.float32)[idx]
+    return out
+
+
+def prepare_splits_cache(
+    data_path: str | Path,
+    split_col: str = "split",
+    use_multiview: bool = True,
+    split_names: tuple[str, ...] = ("train", "val", "test", "showcase_holdout"),
+) -> dict[str, dict[str, Any]]:
+    """Load an `.npz` or `.h5` archive once into RAM and pre-slice all splits."""
+    archive = load_multiview_archive(data_path)
+    return {
+        name: slice_split_from_archive(archive, name, split_col=split_col, use_multiview=use_multiview)
+        for name in split_names
+    }
+
+
 def load_h5_split(
     h5_path: str | Path,
     split_name: str,
     split_col: str = "split",
     use_multiview: bool = True,
 ) -> dict[str, Any]:
-    """Load one split (train/val/test) into compact float32 NumPy arrays from HDF5."""
-    with h5py.File(h5_path, "r") as hf:
+    """Load one split (train/val/test) into compact float32 NumPy arrays from `.h5` or `.npz`."""
+    path = Path(h5_path)
+    if path.suffix.lower() == ".npz":
+        archive = load_multiview_archive(path)
+        return slice_split_from_archive(archive, split_name, split_col=split_col, use_multiview=use_multiview)
+
+    with h5py.File(path, "r") as hf:
         raw_splits = np.asarray(
             [s.decode("utf-8") if isinstance(s, bytes) else str(s) for s in hf[split_col][:]]
         )
