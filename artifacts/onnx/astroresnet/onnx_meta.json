@@ -34,9 +34,17 @@
     "member_03.onnx",
     "member_04.onnx"
   ],
-  "temperature": 1.4346369060956294,
+  "calibration_method": "temperature",
+  "temperature": 0.9020366684957266,
+  "calibration_bias": 0.0,
   "use_multiview": true,
   "opset": 17,
-  "max_parity_diff": 4.76837158203125e-06,
-  "single_member_latency_ms": 36.937
+  "max_parity_diff": 5.7220458984375e-06,
+  "single_member_latency_ms": 2.644,
+  "n_parity_samples": 512,
+  "batch_max_logit_diff": 4.76837158203125e-06,
+  "batch_max_prob_diff": 2.980232238769531e-07,
+  "onnx_parity_pr_auc": 0.9379086493204616,
+  "onnx_parity_ece": 0.026757914558337377,
+  "onnx_parity_brier": 0.04456455365336137
 }
